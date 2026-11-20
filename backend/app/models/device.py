@@ -34,6 +34,12 @@ class Device(Base):
     # MAC for Wake-on-LAN (server-side power-on of devices that are fully
     # off). Client-reported like the IP; also editable at registration.
     mac_address: Mapped[str | None] = mapped_column(String(17), default=None)
+    # Token granted by a Samsung TV when accepting the pairing dialog
+    # ("Allow <pair_name> to control this TV"), plus the name that
+    # requested it. The token is per (TV, pair_name): if the server
+    # changes name/context, re-pair and both fields refresh together.
+    power_token: Mapped[str | None] = mapped_column(String(64), default=None)
+    power_pair_name: Mapped[str | None] = mapped_column(String(100), default=None)
     status: Mapped[str] = mapped_column(
         String(20), default="offline", server_default="offline"
     )

@@ -19,7 +19,7 @@ from app.core.database import AsyncSessionLocal, engine
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import setup_logging
 from app.core.seed import seed_initial_data
-from app.core.tasks import offline_devices_sweep_loop
+from app.core.tasks import offline_devices_sweep_loop, samsung_status_poll_loop
 from app.services.device_service import DeviceService
 
 logger = logging.getLogger(__name__)
@@ -52,15 +52,21 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     # Startup: offline detection must not depend on incoming requests.
     sweep_task = asyncio.create_task(offline_devices_sweep_loop())
+    # Startup: Samsung TVs have no client app - their on/standby state
+    # (and thus their online appearance) comes from polling the TV's
+    # own REST API.
+    samsung_poll_task = asyncio.create_task(samsung_status_poll_loop())
 
     yield
 
-    # Shutdown: stop the background sweep, then release connections.
+    # Shutdown: stop the background loops, then release connections.
     sweep_task.cancel()
-    try:
-        await sweep_task
-    except asyncio.CancelledError:
-        pass
+    samsung_poll_task.cancel()
+    for task in (sweep_task, samsung_poll_task):
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
     await engine.dispose()
 
 

@@ -148,6 +148,65 @@ void main() {
     });
   });
 
+  group('ApiClient detalle estructurado (pairing Samsung)', () {
+    test('el 409 con {kind, detail} se aplana a mensaje y codigo',
+        () async {
+      final mock = MockClient((request) async {
+        return http.Response(
+          jsonEncode({
+            'detail': {
+              'kind': 'timeout',
+              'detail': 'nadie acepto el dialogo en la TV',
+            },
+          }),
+          409,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+      final client =
+          ApiClient(baseUrl: 'http://10.15.1.150:8000/api', client: mock);
+
+      await expectLater(
+        client.post('/devices/vitrina/samsung/pair'),
+        throwsA(
+          isA<ApiException>()
+              .having((e) => e.statusCode, 'status', 409)
+              .having((e) => e.message, 'message',
+                  'nadie acepto el dialogo en la TV')
+              .having((e) => e.code, 'code', 'timeout'),
+        ),
+      );
+    });
+
+    test('pairSamsungTv mapea el resultado verified/paired', () async {
+      final requests = <http.Request>[];
+      final mock = MockClient((request) async {
+        requests.add(request);
+        return http.Response(
+          jsonEncode({
+            'device_uid': 'VITRINA',
+            'paired': true,
+            'status': 'paired',
+            'pair_name': 'MAKER-SERVER',
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+      final client =
+          ApiClient(baseUrl: 'http://10.15.1.150:8000/api', client: mock);
+      final service = DeviceService(client: client);
+
+      final result = await service.pairSamsungTv('VITRINA MAKER');
+      expect(result.status, 'paired');
+      expect(result.isNewToken, isTrue);
+      expect(result.pairName, 'MAKER-SERVER');
+      // El uid con espacios viaja codificado en la URL.
+      expect(requests.single.url.path,
+          endsWith('/api/devices/VITRINA%20MAKER/samsung/pair'));
+    });
+  });
+
   group('Device.fromJson y estado', () {
     Map<String, dynamic> deviceJson({
       String status = 'online',
@@ -212,6 +271,30 @@ void main() {
       final device = Device.fromJson(deviceJson(lastSeen: null));
       expect(device.lastSeen, isNull);
       expect(device.relativeLastSeen, isNull);
+    });
+
+    test('TV Samsung: type canonico/alias y poder de vinculacion', () {
+      final json = deviceJson()
+        ..['type'] = 'samsung_tv'
+        ..['power_pair_name'] = 'MAKER-SERVER';
+      final device = Device.fromJson(json);
+      expect(device.isSamsungTv, isTrue);
+      expect(device.powerPairName, 'MAKER-SERVER');
+
+      for (final alias in ['Samsung TV', 'SAMSUNG', 'tizen_tv']) {
+        expect(
+          Device.fromJson({...json, 'type': alias}).isSamsungTv,
+          isTrue,
+          reason: alias,
+        );
+      }
+      // Tipos no Samsung (y todavia sin vincular) quedan fuera.
+      final tv = Device.fromJson({...json, 'type': 'google_tv'});
+      expect(tv.isSamsungTv, isFalse);
+      expect(
+        Device.fromJson(deviceJson()).powerPairName,
+        isNull,
+      );
     });
   });
 

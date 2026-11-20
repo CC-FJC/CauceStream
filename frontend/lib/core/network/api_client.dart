@@ -204,8 +204,20 @@ class ApiClient {
     try {
       final decoded = jsonDecode(response.body);
       if (decoded is Map<String, dynamic>) {
-        detail = (decoded['detail'] as String?) ?? detail;
-        code = decoded['code'] as String?;
+        final rawDetail = decoded['detail'];
+        if (rawDetail is String) {
+          detail = rawDetail;
+        } else if (rawDetail is Map<String, dynamic>) {
+          // Detalle estructurado del backend (p. ej. el 409 del
+          // pairing Samsung devuelve {kind, detail}): mensaje legible
+          // y causa por maquina por separado.
+          final nested = rawDetail['detail'] as String?;
+          detail = (nested == null || nested.isEmpty)
+              ? rawDetail.toString()
+              : nested;
+          code = rawDetail['kind'] as String? ?? code;
+        }
+        code = decoded['code'] as String? ?? code;
       }
     } catch (_) {
       // El cuerpo no es JSON: se conserva el mensaje generico.

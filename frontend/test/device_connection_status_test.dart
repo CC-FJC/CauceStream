@@ -16,16 +16,19 @@ Map<String, dynamic> _device({
   String status = 'online',
   String? deviceState,
   bool wsConnected = false,
+  String type = 'TV',
+  String? powerPairName,
 }) =>
     {
       'id': 1,
       'device_uid': 'totem-sala-1',
       'name': 'Totem Sala 1',
-      'type': 'TV',
+      'type': type,
       'status': status,
       'device_state': deviceState,
       'ws_connected': wsConnected,
       'ip_address': '10.15.1.10',
+      if (powerPairName != null) 'power_pair_name': powerPairName,
       'created_at': '2026-10-20T10:00:00',
       'updated_at': '2026-10-27T10:00:00',
     };
@@ -120,6 +123,82 @@ void main() {
     // El texto se acorta con ellipsis, no rompe el layout.
     final text = tester.widget<Text>(find.textContaining('Sala Interactiva'));
     expect(text.overflow ?? TextOverflow.clip, TextOverflow.ellipsis);
+  });
+
+  // TVs Samsung (Tizen): no existe canal WS (no ejecutan cliente).
+  // Su canal de comandos es la API propia de la TV, sondeada por el
+  // backend cada ~20 s: el estado se lee del inventario igual que un
+  // heartbeat. La pastilla y el conector lo reflejan sin fingir un WS.
+  testWidgets('TV Samsung encendida: canal activo aunque sin WS',
+      (tester) async {
+    final semantics = tester.ensureSemantics();
+    await tester.pumpWidget(
+      _host(Device.fromJson(_device(
+        type: 'samsung_tv',
+        deviceState: 'active',
+        wsConnected: false,
+        powerPairName: 'MAKER-SERVER',
+      ))),
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.byIcon(Icons.tv), findsOneWidget);
+    expect(find.bySemanticsLabel('Dispositivo Activo'), findsOneWidget);
+    // Dos chulitos: dispositivo y canal (API de la TV viva).
+    expect(find.byIcon(Icons.check), findsNWidgets(2));
+    expect(
+      find.bySemanticsLabel('Canal de comandos activo'),
+      findsOneWidget,
+    );
+    semantics.dispose();
+  });
+
+  testWidgets('TV Samsung en espera: canal ambar (API viva, WOL listo)',
+      (tester) async {
+    final semantics = tester.ensureSemantics();
+    await tester.pumpWidget(
+      _host(Device.fromJson(_device(
+        type: 'samsung_tv',
+        deviceState: 'idle',
+        wsConnected: false,
+      ))),
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // Dos pausas: dispositivo y canal en espera.
+    expect(find.byIcon(Icons.pause), findsNWidgets(2));
+    expect(find.byIcon(Icons.close), findsNothing);
+    expect(
+      find.bySemanticsLabel('Canal de comandos en espera'),
+      findsOneWidget,
+    );
+    semantics.dispose();
+  });
+
+  testWidgets('TV Samsung sin respuesta al sondeo: canal inactivo',
+      (tester) async {
+    final semantics = tester.ensureSemantics();
+    await tester.pumpWidget(
+      _host(Device.fromJson(_device(
+        type: 'samsung_tv',
+        status: 'offline',
+        deviceState: null,
+        wsConnected: false,
+      ))),
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(
+      find.bySemanticsLabel('Dispositivo Desconectado'),
+      findsOneWidget,
+    );
+    expect(
+      find.bySemanticsLabel('Canal de comandos inactivo'),
+      findsOneWidget,
+    );
+    // Dos X: dispositivo y canal.
+    expect(find.byIcon(Icons.close), findsNWidgets(2));
+    semantics.dispose();
   });
 
   // La flecha vertical del conector debe caer bajo el punto medio de

@@ -34,7 +34,7 @@ class DeviceRegisterScreen extends StatefulWidget {
   /// por ADB desde el servidor.
   static const stationOptions = <(IconData, String, String)>[
     (Icons.tv, 'Google TV / Android TV', 'google_tv'),
-    (Icons.tv, 'TV Samsung (MDC)', 'samsung_tv'),
+    (Icons.tv, 'TV Samsung (Tizen)', 'samsung_tv'),
     (Icons.view_in_ar, 'Visor VR', 'visor_vr'),
     (Icons.tablet, 'Tablet', 'tablet'),
     (Icons.memory, 'Raspberry Pi', 'raspberry_pi'),

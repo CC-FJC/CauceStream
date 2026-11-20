@@ -12,6 +12,13 @@
 /// La eliminacion del dispositivo (solo `devices.manage`) vive al
 /// final del panel de informacion desplegable y comparte widgets con
 /// la eliminacion de medio.
+///
+/// Las TVs Samsung (Tizen) no ejecutan el cliente: su encendido y
+/// apagado viajan del servidor directo a la API de la TV (WOL + WSS
+/// remote.control con token). Por eso sus acciones no dependen del
+/// canal WS del dispositivo, y desde aqui se lanza tambien la
+/// vinculacion que concede ese token (ventana de confirmacion en
+/// la propia pantalla del TV).
 library;
 
 import 'dart:async';
@@ -76,6 +83,10 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
         return Consumer<MediaLibraryController>(
           builder: (context, library, _) {
             final media = _mediaFor(assignment, library);
+            // Permiso evaluado en build (context.select solo es legal
+            // aqui): las clausuras de las acciones capturan este VALOR,
+            // nunca la llamada diferida al tap.
+            final canPairDevices = canManageDevices(context);
             return Scaffold(
               backgroundColor: CauceColors.peachSurface,
               body: Stack(
@@ -127,17 +138,38 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                                 onChangeContent: _openMediaPicker,
                               ),
                               const SizedBox(height: 16),
-                              _ActionButtons(device: current),
+                              _ActionButtons(
+                                device: current,
+                                canPair: canPairDevices,
+                                pairing: _pairing,
+                                onPair: () =>
+                                    _confirmPair(canPair: canPairDevices),
+                              ),
                               const SizedBox(height: 16),
                               // Panel de informacion: desplegable
                               // plegado por defecto, debajo de las
                               // acciones (es lo menos relevante). Al
                               // final del cuerpo desplegado vive la
-                              // seccion de eliminar.
+                              // seccion de eliminar; antes de ella, la
+                              // re-vinculacion de una TV Samsung ya
+                              // vinculada (la primera vinculacion va
+                              // junto a las acciones, a la vista).
                               _TelemetryCard(
                                 device: current,
-                                canDelete: canManageDevices(context),
+                                canDelete: canPairDevices,
                                 onDelete: _confirmDelete,
+                                pairCard:
+                                    current.isSamsungTv &&
+                                        current.powerPairName != null
+                                    ? _SamsungPairCard(
+                                        device: current,
+                                        busy: _pairing,
+                                        canPair: canPairDevices,
+                                        onPair: () => _confirmPair(
+                                          canPair: canPairDevices,
+                                        ),
+                                      )
+                                    : null,
                               ),
                             ],
                           ),
@@ -263,6 +295,210 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
     }
   }
 
+  /// Vinculacion Samsung en curso (tarjeta visible arriba o en el
+  /// panel de informacion segun corresponda).
+  bool _pairing = false;
+
+  /// Vinculacion Samsung: explica el dialogo en pantalla del TV antes
+  /// de lanzar la peticion (puede aguardar hasta un par de minutos).
+  ///
+  /// `canPair` llega evaluado desde el build: `context.select` (usado
+  /// por canManageDevices) solo es legal dentro de build, nunca en un
+  /// handler de tap (en debug lanza y el boton queda muerto). La
+  /// confirmacion es un dialogo centrado (no bottom sheet): se
+  /// dimensiona a su contenido en cualquier tamano de ventana y su
+  /// boton nunca queda fuera del area tocable.
+  void _confirmPair({required bool canPair}) {
+    if (_pairing) return;
+    final device = _latestFrom(context.read<DevicesController>());
+    if (!device.isSamsungTv) return;
+    if (!canPair) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Vincular requiere permiso de gestion de dispositivos.',
+          ),
+        ),
+      );
+      return;
+    }
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: CauceColors.cream,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text(
+          'VINCULAR TV SAMSUNG',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontFamily: CauceTheme.displayFont,
+            fontSize: 18,
+            fontWeight: FontWeight.w700,
+            color: CauceColors.maroon,
+          ),
+        ),
+        content: const Text(
+          'Mira la pantalla del TV: hay que aceptar con el control la '
+          'ventana de "Permitir a MAKER-SERVER controlar este TV".\n\n'
+          'Si esta apagada, el servidor la enciende primero por red y la '
+          'ventana aparece al arrancar. Todo puede tardar un par de '
+          'minutos.',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontFamily: CauceTheme.bodyFont,
+            fontSize: 13,
+            height: 1.45,
+            color: CauceColors.peachOnSurfaceVariant,
+          ),
+        ),
+        actionsAlignment: MainAxisAlignment.center,
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () {
+              Navigator.of(dialogContext).pop();
+              _pair(device);
+            },
+            style: FilledButton.styleFrom(
+              backgroundColor: CauceColors.teal,
+              shape: const StadiumBorder(),
+            ),
+            child: const Text('Vincular TV'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _pair(Device device) async {
+    if (_pairing) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+    final controller = context.read<DevicesController>();
+    setState(() => _pairing = true);
+    // La peticion puede correr varios minutos (TV apagada: WOL +
+    // arranque + dialogo en pantalla + aceptacion). Sin este dialogo
+    // la espera es invisible y la tarjeta parece un boton muerto.
+    var dialogShowing = true;
+    final dialogFuture = showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          backgroundColor: CauceColors.cream,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(
+                width: 44,
+                height: 44,
+                child: CircularProgressIndicator(
+                  strokeWidth: 3,
+                  color: CauceColors.teal,
+                ),
+              ),
+              const SizedBox(height: 20),
+              const Text(
+                'SOLICITANDO PERMISO A LA TV',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontFamily: CauceTheme.displayFont,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: CauceColors.darkTeal,
+                ),
+              ),
+              const SizedBox(height: 10),
+              const Text(
+                'Mira la pantalla del TV: hay que aceptar la ventana '
+                'de "Permitir a MAKER-SERVER controlar este TV" con el '
+                'control remoto.\n\nSi esta apagada, el servidor la '
+                'enciende primero por Wake-on-LAN y el aviso aparece al '
+                'arrancar. Todo el proceso puede tardar un par de '
+                'minutos; este aviso se cierra solo al terminar.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontFamily: CauceTheme.bodyFont,
+                  fontSize: 12.5,
+                  height: 1.45,
+                  color: CauceColors.peachOnSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    unawaited(dialogFuture.whenComplete(() => dialogShowing = false));
+    void closeDialog() {
+      // El pop directo sobre el navigator capturado antes de la
+      // espera (PopScope solo bloquea el boton atras del sistema, no
+      // este cierre programatico). La bandera evita un doble pop si
+      // el usuario ya lo cerro con la flecha del encabezado.
+      if (dialogShowing) navigator.pop();
+    }
+
+    try {
+      final result = await controller.service.pairSamsungTv(device.deviceUid);
+      closeDialog();
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            result.isNewToken
+                ? 'TV vinculada: token guardado. Ya puedes encenderla y apagarla.'
+                : 'La TV ya estaba vinculada: token verificado.',
+          ),
+          backgroundColor: CauceColors.teal,
+        ),
+      );
+      // El inventario trae el power_pair_name de esta TV.
+      unawaited(controller.refresh());
+    } on ApiException catch (e) {
+      closeDialog();
+      if (e.isAuthError) {
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text('No tienes permiso para vincular dispositivos.'),
+          ),
+        );
+      } else if (e.statusCode == 504) {
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text(
+              'La vinculacion tardo demasiado: revisa que la TV este '
+              'encendida y en la red, e intenta de nuevo.',
+            ),
+          ),
+        );
+      } else {
+        final reason = e.message;
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+              reason.isEmpty || reason == 'Error inesperado del servidor.'
+                  ? 'No se pudo vincular la TV: revisa la IP y que este en la red.'
+                  : 'No se pudo vincular la TV: $reason',
+            ),
+          ),
+        );
+      }
+    } catch (_) {
+      closeDialog();
+      messenger.showSnackBar(
+        const SnackBar(content: Text('No se pudo vincular la TV.')),
+      );
+    } finally {
+      if (mounted) setState(() => _pairing = false);
+    }
+  }
+
   /// Confirmacion y eliminacion del dispositivo. Comparte el dialogo
   /// y la zona de riesgo de la eliminacion de medio (widgets en
   /// delete_section.dart). Tras un 204 se sale del detalle: el
@@ -274,7 +510,8 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
     final confirmed = await showDeleteConfirmation(
       context: context,
       title: 'Eliminar dispositivo',
-      message: 'Se eliminara "${device.name}" del inventario de la sala '
+      message:
+          'Se eliminara "${device.name}" del inventario de la sala '
           'junto con su historial de cambios. Esta accion no se puede '
           'deshacer.',
     );
@@ -733,22 +970,18 @@ class _MediaPickerSheetState extends State<_MediaPickerSheet> {
                     Icons.web_outlined,
                   ),
                   const SizedBox(width: 8),
-                  _modeChip(
-                    'external',
-                    'Chrome',
-                    Icons.open_in_new,
-                  ),
+                  _modeChip('external', 'Chrome', Icons.open_in_new),
                 ],
               ),
               const SizedBox(height: 4),
               Text(
                 _displayMode == 'external'
                     ? 'El enlace abre en Chrome a pantalla completa sobre el '
-                        'kiosk (para AR con camara). El dispositivo sigue en '
-                        'linea; cambiar de contenido cierra la web.'
+                          'kiosk (para AR con camara). El dispositivo sigue en '
+                          'linea; cambiar de contenido cierra la web.'
                     : 'El enlace se muestra en el Navegador Sencillo del '
-                        'cliente. Si la experiencia no corre ahi (p. ej. AR '
-                        'con camara), elige Chrome.',
+                          'cliente. Si la experiencia no corre ahi (p. ej. AR '
+                          'con camara), elige Chrome.',
                 style: const TextStyle(
                   fontFamily: CauceTheme.bodyFont,
                   fontSize: 11,
@@ -762,9 +995,9 @@ class _MediaPickerSheetState extends State<_MediaPickerSheet> {
               onPressed: _selected == null
                   ? null
                   : () => widget.onSelected(
-                        _selected!,
-                        _selected!.isUrl ? _displayMode : null,
-                      ),
+                      _selected!,
+                      _selected!.isUrl ? _displayMode : null,
+                    ),
               style: FilledButton.styleFrom(
                 backgroundColor: CauceColors.creamPrimary,
                 padding: const EdgeInsets.symmetric(vertical: 14),
@@ -976,6 +1209,7 @@ class _TelemetryCard extends StatefulWidget {
     required this.device,
     required this.canDelete,
     required this.onDelete,
+    this.pairCard,
   });
 
   final Device device;
@@ -987,6 +1221,12 @@ class _TelemetryCard extends StatefulWidget {
 
   /// Dispara la confirmacion de eliminacion de la pantalla.
   final VoidCallback onDelete;
+
+  /// Seccion de re-vinculacion Samsung (solo para TVs ya
+  /// vinculadas): se inserta antes de la seccion de eliminar, al
+  /// final del cuerpo desplegado. null la omite (TV sin vincular:
+  /// su tarjeta vive junto a las acciones).
+  final Widget? pairCard;
 
   @override
   State<_TelemetryCard> createState() => _TelemetryCardState();
@@ -1110,6 +1350,13 @@ class _TelemetryCardState extends State<_TelemetryCard> {
                               ),
                             ),
                           ],
+                          // Seccion de vinculacion Samsung (TV ya
+                          // vinculada): mantencion, fuera del camino
+                          // de las acciones cotidianas.
+                          if (widget.pairCard != null) ...[
+                            const SizedBox(height: 16),
+                            widget.pairCard!,
+                          ],
                           // Seccion de eliminacion al final del panel
                           // desplegado: fuera de la vista inmediata y
                           // tras confirmacion explicita.
@@ -1196,10 +1443,30 @@ class _StatCell extends StatelessWidget {
 /// evitar doble tap y el resultado (`method`/`detail`) se muestra en el
 /// snackbar. No se altera optimistamente el estado mostrado: el estado
 /// real lo trae el polling del heartbeat.
+///
+/// En una TV Samsung aun SIN vincular, aqui debajo vive la tarjeta del
+/// emparejamiento (lo unico que falta para el control); una vez
+/// vinculada, esa tarjeta se muda al panel de informacion.
 class _ActionButtons extends StatefulWidget {
-  const _ActionButtons({required this.device});
+  const _ActionButtons({
+    required this.device,
+    required this.canPair,
+    required this.pairing,
+    required this.onPair,
+  });
 
   final Device device;
+
+  /// `devices.manage`: lanzar la vinculacion Samsung lo exige; sin el,
+  /// la tarjeta avisa al pulsar (nunca queda muerta) y el 403 del
+  /// servidor es la red de seguridad.
+  final bool canPair;
+
+  /// Vinculacion en curso (solo TVs Samsung sin token todavia).
+  final bool pairing;
+
+  /// Abre la hoja de confirmacion del emparejamiento.
+  final VoidCallback onPair;
 
   @override
   State<_ActionButtons> createState() => _ActionButtonsState();
@@ -1339,7 +1606,12 @@ class _ActionButtonsState extends State<_ActionButtons> {
 
   @override
   Widget build(BuildContext context) {
-    final enabled = widget.device.wsConnected && !_sending;
+    final isSamsung = widget.device.isSamsungTv;
+    // Las TVs Samsung no tienen cliente ni canal WS: su energia la
+    // maneja el servidor contra la API de la TV. Cualquier otro tipo
+    // sigue requiriendo el canal vivo para recibir el comando.
+    final canSend = isSamsung || widget.device.wsConnected;
+    final enabled = canSend && !_sending;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1377,7 +1649,134 @@ class _ActionButtonsState extends State<_ActionButtons> {
             ),
           ],
         ),
+        // La tarjeta del emparejamiento solo ocupa este lugar mientras
+        // la TV no tiene token: es lo unico que falta para poder
+        // controlarla. Una vez vinculada se muda al panel de
+        // informacion (mas abajo), fuera del camino de las acciones.
+        if (isSamsung && widget.device.powerPairName == null) ...[
+          const SizedBox(height: 10),
+          _SamsungPairCard(
+            device: widget.device,
+            busy: widget.pairing,
+            canPair: widget.canPair,
+            onPair: widget.onPair,
+          ),
+        ],
       ],
+    );
+  }
+}
+
+/// Estado de vinculacion de una TV Samsung (Tizen) y accion para
+/// lanzar/reintentar el emparejamiento que concede el token de
+/// control. Sin token, el encendido por comando no funciona.
+class _SamsungPairCard extends StatelessWidget {
+  const _SamsungPairCard({
+    required this.device,
+    required this.busy,
+    required this.canPair,
+    required this.onPair,
+  });
+
+  final Device device;
+  final bool busy;
+
+  /// `devices.manage`: sin el, el boton avisa al pulsar.
+  final bool canPair;
+  final VoidCallback onPair;
+
+  @override
+  Widget build(BuildContext context) {
+    final pairName = device.powerPairName;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: CauceColors.cream,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: pairName == null
+              ? CauceColors.error.withValues(alpha: 0.35)
+              : CauceColors.teal.withValues(alpha: 0.35),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(
+                pairName == null ? Icons.link_off : Icons.link,
+                size: 16,
+                color: pairName == null ? CauceColors.error : CauceColors.teal,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  pairName == null
+                      ? 'TV sin vincular'
+                      : 'Vinculada como "$pairName"',
+                  style: const TextStyle(
+                    fontFamily: CauceTheme.displayFont,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: CauceColors.darkTeal,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            pairName == null
+                ? 'Aun no concede control: el encendido/apagado remoto '
+                      'necesita aceptar el emparejamiento en la pantalla del TV.'
+                : 'El token guardado autoriza encender y apagar. '
+                      'Vuelve a vincular si la TV fue restaurada o revoco el permiso.',
+            style: TextStyle(
+              fontFamily: CauceTheme.bodyFont,
+              fontSize: 11.5,
+              height: 1.35,
+              color: CauceColors.peachOnSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            height: 40,
+            child: FilledButton.icon(
+              onPressed: busy ? null : onPair,
+              style: FilledButton.styleFrom(
+                backgroundColor: canPair
+                    ? CauceColors.teal
+                    : CauceColors.teal.withValues(alpha: 0.4),
+                shape: const StadiumBorder(),
+              ),
+              icon: busy
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.5,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(Icons.phonelink_setup, size: 16),
+              label: Text(
+                busy
+                    ? 'Esperando aceptacion en la TV...'
+                    : pairName == null
+                    ? 'Vincular TV'
+                    : 'Vincular de nuevo',
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontFamily: CauceTheme.displayFont,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

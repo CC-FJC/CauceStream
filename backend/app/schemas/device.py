@@ -59,6 +59,11 @@ class DeviceRegister(BaseModel):
     # MAC for server-side Wake-on-LAN power-on (app/power/). Optional:
     # devices that are never WoL targets can leave it empty.
     mac_address: str | None = Field(default=None, pattern=_MAC_PATTERN)
+    # Samsung TV: pairing token that the TV ALREADY granted to the
+    # `CAUCE_SAMSUNG_PAIR_NAME` (imported from prior tools, e.g.
+    # CAUCE/Control/Samsung). Registration without token works too:
+    # it is paired later via POST /{uid}/samsung/pair.
+    power_token: str | None = Field(default=None, max_length=64)
 
     @field_validator("mac_address")
     @classmethod
@@ -183,6 +188,27 @@ class DeviceRead(BaseModel):
     # delivered via `playback.sync` on its next connection). Never
     # derived from the heartbeat-based `status`.
     ws_connected: bool = False
+    # Pair name the stored `power_token` was granted under (Samsung
+    # Tizen TVs). The token itself is never exposed. Absent pair name
+    # means the device has not been paired yet (or the token was
+    # imported without one).
+    power_pair_name: str | None = None
+
+
+class SamsungPairResult(BaseModel):
+    """Outcome of POST /api/devices/{uid}/samsung/pair.
+
+    - `status="verified"`: a stored token was accepted by the TV as-is.
+    - `status="paired"`: the TV showed its confirmation dialog and the
+      approval granted a NEW token, now stored.
+    `pair_name` is the name the token was granted to
+      (settings.CAUCE_SAMSUNG_PAIR_NAME, e.g. "MAKER-SERVER").
+    """
+
+    device_uid: str
+    paired: bool
+    status: Literal["verified", "paired"]
+    pair_name: str
 
 
 class HeartbeatResponse(BaseModel):

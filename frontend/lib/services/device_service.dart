@@ -9,6 +9,7 @@
 /// - GET  /api/devices/autoconfig/pending (permiso `devices.manage`)
 /// - DELETE /api/devices/{uid}            204      (permiso `devices.manage`)
 /// - POST /api/devices/{uid}/power       (permiso `devices.control`)
+/// - POST /api/devices/{uid}/samsung/pair (permiso `devices.manage`)
 library;
 
 import '../core/config/api_config.dart';
@@ -148,5 +149,23 @@ class DeviceService {
       body: {'action': action},
     );
     return PowerCommandResult.fromJson(data as Map<String, dynamic>);
+  }
+
+  /// Vincula (o re-verifica) una TV Samsung con el servidor.
+  ///
+  /// Con token vigente la propia TV lo acepta en silencio (`verified`).
+  /// Sin el, la TV muestra en pantalla la ventana "Permitir controlar
+  /// este TV" y alguien debe aceptarla con el control; la peticion
+  /// aguarda esa aceptacion (90 s configurables) y devuelve `paired`.
+  /// Errores: 409 con `kind`+`detail` (TV inalcanzable, dialogo
+  /// rechazado o sin aceptar a tiempo) y 504 por timeout global.
+  Future<SamsungPairResult> pairSamsungTv(String deviceUid) async {
+    final data = await _client.post(
+      '${ApiConfig.devicesPath}/${Uri.encodeComponent(deviceUid)}/samsung/pair',
+      // La peticion aguarda la aceptacion en pantalla del TV (dialogo
+      // de hasta 90 s) mas un posible arranque por WOL (hasta 90 s).
+      timeout: const Duration(seconds: 240),
+    );
+    return SamsungPairResult.fromJson(data as Map<String, dynamic>);
   }
 }

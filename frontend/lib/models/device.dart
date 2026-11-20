@@ -28,6 +28,7 @@ class Device {
     this.payload,
     this.lastSeen,
     this.wsConnected = false,
+    this.powerPairName,
   });
 
   final int id;
@@ -66,6 +67,11 @@ class Device {
   /// en ese caso la asignacion de contenido le llega en la proxima
   /// reconexion. Default false (backends sin el campo).
   final bool wsConnected;
+
+  /// Nombre bajo el que la TV Samsung concedio su token de control
+  /// (p. ej. 'MAKER-SERVER'); null si aun no esta vinculada. El token
+  /// en si nunca viaja al frontend.
+  final String? powerPairName;
   final DateTime createdAt;
   final DateTime updatedAt;
 
@@ -85,11 +91,39 @@ class Device {
         ? null
         : DateTime.parse(json['last_seen'] as String),
     wsConnected: json['ws_connected'] as bool? ?? false,
+    powerPairName: json['power_pair_name'] as String?,
     createdAt: DateTime.parse(json['created_at'] as String),
     updatedAt: DateTime.parse(json['updated_at'] as String),
   );
 
   bool get isOnline => status == 'online';
+
+  /// TV Samsung (Tizen): sin cliente instalado. El encendido/apagado
+  /// lo ejecuta el servidor contra la API propia de la TV (WOL + WSS
+  /// remote.control con token de emparejamiento), nunca por el canal
+  /// WS del dispositivo.
+  bool get isSamsungTv {
+    final t = type.trim().toLowerCase();
+    return const {
+      'samsung_tv',
+      'samsung',
+      'samsung tv',
+      'samsung_tizen',
+      'tizen_tv',
+    }.contains(t);
+  }
+
+  /// Canal por el que el servidor entrega comandos a este dispositivo.
+  ///
+  /// TVs Samsung ([isSamsungTv]): no existe canal WS (no ejecutan
+  /// cliente); su canal es la API propia de la TV, sondeada por el
+  /// backend cada ~20 s. Ese sondeo alimenta [isOnline] y
+  /// [deviceState] igual que un heartbeat: online = TV respondiendo
+  /// (activa o en espera), offline = sin respuesta.
+  ///
+  /// Todos los demas tipos: el WebSocket de playback del cliente
+  /// ([wsConnected]).
+  bool get commandsViaTvApi => isSamsungTv;
 
   /// En espera (standby): conectividad confirmada por heartbeat pero
   /// el cliente reporta device_state = 'idle'.
@@ -171,6 +205,31 @@ Media? playingMedia(Device device, Iterable<Media> media) {
     if (m.id == id) return m;
   }
   return null;
+}
+
+/// Resultado de vincular una TV Samsung (POST /{uid}/samsung/pair):
+/// - 'verified': el token guardado seguia autorizando (sin dialogo).
+/// - 'paired': la TV mostro su ventana de confirmacion y al aceptarla
+///   concedio un token nuevo, ya guardado en el servidor.
+class SamsungPairResult {
+  const SamsungPairResult({
+    required this.deviceUid,
+    required this.status,
+    required this.pairName,
+  });
+
+  final String deviceUid;
+  final String status;
+  final String pairName;
+
+  bool get isNewToken => status == 'paired';
+
+  factory SamsungPairResult.fromJson(Map<String, dynamic> json) =>
+      SamsungPairResult(
+        deviceUid: json['device_uid'] as String,
+        status: json['status'] as String,
+        pairName: json['pair_name'] as String,
+      );
 }
 
 /// Dispositivo detectado por el autodescubrimiento, aun no registrado.

@@ -68,6 +68,12 @@ class DeviceService:
         if await self.devices.get_by_uid(payload.device_uid) is not None:
             raise ConflictError(f"Device {payload.device_uid} is already registered")
 
+        # Samsung paired by a previous tool: the imported token belongs
+        # to the configured pair name (CAUCE_SAMSUNG_PAIR_NAME); both
+        # travel together.
+        imported_pair_name = (
+            get_settings().CAUCE_SAMSUNG_PAIR_NAME if payload.power_token else None
+        )
         device = Device(
             device_uid=payload.device_uid,
             name=payload.name,
@@ -79,6 +85,8 @@ class DeviceService:
             device_state=None,
             current_media=None,
             last_seen=None,
+            power_token=payload.power_token,
+            power_pair_name=imported_pair_name,
         )
         try:
             await self.devices.add(device)
@@ -293,6 +301,66 @@ class DeviceService:
         if stale:
             await self.session.commit()
         return len(stale)
+
+    # --- Samsung TV (Tizen): token de emparejamiento y sondeo de estado ---
+
+    async def store_samsung_pair(
+        self, device_uid: str, token: str, pair_name: str
+    ) -> Device:
+        """Guarda el token concedido por la TV para `pair_name`.
+
+        El token y el nombre van juntos: si el nombre del servidor
+        cambia (docker, nuevo contexto), el guardado queda desfasado y
+        el flujo de vinculación vuelve a pedir el diálogo en pantalla.
+        """
+        device = await self._require_device(device_uid)
+        device.power_token = token
+        device.power_pair_name = pair_name
+        await self.session.commit()
+        return await self.devices.get_by_uid(device_uid)
+
+    async def note_samsung_probe(
+        self, device_uid: str, power_state: str | None
+    ) -> bool:
+        """Refleja una sonda de TV Samsung (dispositivo sin cliente).
+
+        La TV no heartbeata: el poller del backend la consulta
+        (``GET :8001/api/v2/``). Alcanzable -> online + last_seen y
+        estado operativo según PowerState (on -> active, standby -> \
+        idle). Inalcanzable no toca nada: el barrido de offline por
+        last_seen la marca desconectada igual que a cualquier cliente.
+        Devuelve True si cambió algo (uso opcional en logs).
+        """
+        if power_state is None:
+            return False
+        device = await self.devices.get_by_uid(device_uid, for_update=True)
+        if device is None:
+            return False
+        new_state = "active" if power_state == "on" else "idle"
+        changes: list[tuple[str, str | None, str | None]] = []
+        now = utc_now()
+        connectivity = get_settings().DEVICE_OFFLINE_AFTER_SECONDS
+        # SQLite (tests) returns naive timestamps; PostgreSQL returns
+        # aware ones. Normalizing avoids the naive/aware subtraction.
+        last_seen = device.last_seen
+        if last_seen is not None and last_seen.tzinfo is None:
+            last_seen = last_seen.replace(tzinfo=now.tzinfo)
+        was_stale = (
+            last_seen is None
+            or (now - last_seen).total_seconds() > connectivity
+            or device.status != "online"
+        )
+        if was_stale and device.status != "online":
+            changes.append((EVENT_STATUS_CHANGED, device.status, "online"))
+            device.status = "online"
+        if device.device_state != new_state:
+            changes.append((EVENT_DEVICE_STATE_CHANGED, device.device_state, new_state))
+            device.device_state = new_state
+        device.last_seen = now
+        for event_type, previous, new in changes:
+            await self._add_event(device.id, event_type, previous, new)
+        await self.session.commit()
+        return bool(changes)
 
     # --- Autoconfig discovery ---
 

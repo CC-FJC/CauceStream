@@ -126,6 +126,27 @@ class Settings(BaseSettings):
     # reconnect before answering 409. 0 disables the wait entirely.
     CAUCE_POWER_CHANNEL_WAIT_S: float = 30.0
 
+    # --- Samsung TV (Tizen): power via the TV's own WS API ---
+    # Name that requests the pairing and sends commands. The token
+    # granted by each TV is per (TV, name): keeping the historical
+    # value from the scripts (MAKER-SERVER) inherits their current
+    # tokens without opening new dialogs. If it ever changes (docker,
+    # other context), re-pair each TV and the new name is stored
+    # next to the token.
+    CAUCE_SAMSUNG_PAIR_NAME: str = "MAKER-SERVER"
+    # How long the pair endpoint waits for someone to accept the
+    # dialog on the TV screen ("Allow <name> to control this TV").
+    CAUCE_SAMSUNG_PAIR_WAIT_S: float = 90.0
+    # Ports of the Samsung API: REST PowerState and WSS remote control.
+    CAUCE_SAMSUNG_API_PORT: int = 8001
+    CAUCE_SAMSUNG_WS_PORT: int = 8002
+    # 'on': maximum wait after Wake-on-LAN until the TV responds.
+    CAUCE_SAMSUNG_BOOT_WAIT_S: float = 90.0
+    # Confirmation of the final state (on/standby) after KEY_POWER.
+    CAUCE_SAMSUNG_CONFIRM_WAIT_S: float = 20.0
+    # Samsung status poller (online/on standby) of the samsung_tv type.
+    CAUCE_SAMSUNG_POLL_INTERVAL_S: float = 20.0
+
     @property
     def media_dir(self) -> Path:
         """Resolve the media root directory (never the working dir)."""

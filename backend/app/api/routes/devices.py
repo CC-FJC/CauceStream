@@ -39,7 +39,9 @@ from app.core.database import AsyncSessionLocal
 from app.core.device_auth import require_device_key, verify_device_key
 from app.core.exceptions import NotFoundError
 from app.power.base import DevicePowerController, PowerControllerRegistry
+from app.power.samsung import SamsungControllerConfig, SamsungTvPowerController
 from app.power.websocket import WebSocketPowerController
+from app.power import is_samsung_type
 from app.core.ws import (
     WSC_INTERNAL_ERROR,
     WSC_MESSAGE_TOO_LARGE,
@@ -61,6 +63,7 @@ from app.schemas.device import (
     HeartbeatPayload,
     HeartbeatResponse,
     PendingDeviceList,
+    SamsungPairResult,
 )
 from app.schemas.playback import PowerAck, PowerClientError
 from app.services.assignment_service import AssignmentService
@@ -406,6 +409,27 @@ async def send_power_command(
         command_id = ws_used.last_command_id
         delivered = result.success
 
+    # Emparejamiento oportunista Samsung: si el comando abrio el
+    # dialogo en pantalla (TV sin token guardado) y alguien lo acepto,
+    # el evento de conexion trajo un token NUEVO. Se persiste para que
+    # esa aceptacion no se pierda: el proximo encendio ya funciona.
+    granted = getattr(controller, "last_granted_token", None)
+    if (
+        granted
+        and isinstance(granted, str)
+        and (
+            device.power_token != granted
+            or device.power_pair_name != settings.CAUCE_SAMSUNG_PAIR_NAME
+        )
+    ):
+        await service.store_samsung_pair(
+            device_uid, granted, settings.CAUCE_SAMSUNG_PAIR_NAME
+        )
+        result = replace(
+            result,
+            detail=f"{result.detail} (TV pareada: token guardado)",
+        )
+
     return DevicePowerResult(
         device_uid=device_uid,
         action=payload.action,
@@ -415,6 +439,79 @@ async def send_power_command(
         detail=result.detail,
         command_id=command_id,
         delivered=delivered,
+    )
+
+
+@router.post(
+    "/{device_uid}/samsung/pair",
+    response_model=SamsungPairResult,
+    status_code=status.HTTP_200_OK,
+    summary="Pair a Samsung TV (Tizen) for power control",
+)
+async def pair_samsung_tv(
+    device_uid: str,
+    actor: User = Depends(require_permission("devices.manage")),
+    service: DeviceService = Depends(get_device_service),
+):
+    """Verify or request the TV's pairing token, and store it.
+
+    The TV only grants a token to a NAME (settings.CAUCE_SAMSUNG_PAIR_NAME,
+    e.g. "MAKER-SERVER"), never to a URL: it survives server moves,
+    renames and docker migrations. Flow:
+
+    - with a stored token granted to the same name: verify it silently
+      (no dialog appears on screen) -> `status="verified"`.
+    - otherwise: the TV shows "Allow <name> to control this TV" and
+      someone must accept it with the remote (within
+      CAUCE_SAMSUNG_PAIR_WAIT_S). Turned-off TVs are woken with WOL
+      first (their MAC registered); then the dialog appears. On
+      acceptance the new token is stored -> `status="paired"`.
+
+    Failures are 409 with `kind` (unreachable/timeout/rejected/no_mac)
+    plus a human `detail`, not silent successes: the admin must know
+    that the on-screen dialog was denied or timed out.
+    """
+    device = await service.get_device(device_uid)  # 404 through the global handler
+    if not is_samsung_type(device.type):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                f"pairing is only for Samsung TVs (samsung_tv): "
+                f"'{device.type}' is not one"
+            ),
+        )
+    settings = get_settings()
+    controller = SamsungTvPowerController(
+        SamsungControllerConfig.from_settings(settings)
+    )
+    # Bounded: boot wait (WOL) + on-screen dialog wait + slack.
+    budget = (
+        settings.CAUCE_SAMSUNG_PAIR_WAIT_S
+        + settings.CAUCE_SAMSUNG_BOOT_WAIT_S
+        + 30.0
+    )
+    try:
+        pair_status, token_or_detail = await asyncio.wait_for(
+            controller.pair(device), timeout=budget
+        )
+    except asyncio.TimeoutError:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail=f"Samsung pairing timed out after {budget:.0f}s",
+        ) from None
+    if pair_status not in ("verified", "paired"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"kind": pair_status, "detail": token_or_detail},
+        )
+    await service.store_samsung_pair(
+        device_uid, token_or_detail, controller.config.pair_name
+    )
+    return SamsungPairResult(
+        device_uid=device_uid,
+        paired=True,
+        status=pair_status,
+        pair_name=controller.config.pair_name,
     )
 
 

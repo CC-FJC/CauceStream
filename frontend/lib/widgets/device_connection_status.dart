@@ -9,13 +9,18 @@
 /// El conector tiene dos flechas: la horizontal apunta a la pastilla
 /// del dispositivo y la vertical apunta hacia arriba, anclada bajo la
 /// pastilla del servidor del encabezado. En el codo va el circulo con
-/// el estado del canal (check verde / X roja). El canal es el
-/// WebSocket de playback: independiente del heartbeat, verde animado
-/// con canal vivo y guiones rojos sin canal.
+/// el estado del canal (check verde / pausa ambar / X roja).
+///
+/// El canal es el camino real por el que el servidor entrega comandos:
+/// WebSocket de playback para los dispositivos con cliente; API
+/// propia de la TV para las TVs Samsung (sin canal WS,
+/// [Device.commandsViaTvApi]). Verde animado = entrega inmediata;
+/// ambar = canal vivo pero en espera; guiones rojos = sin canal.
 ///
 /// Los estados provienen de su fuente real, sin logica nueva:
-/// conectividad y estado operativo por heartbeat ([Device.isOnline],
-/// [Device.deviceState]); canal por [Device.wsConnected]).
+/// conectividad y estado operativo por heartbeat o sondeo
+/// ([Device.isOnline], [Device.deviceState]); canal por
+/// [Device.wsConnected] o, en las TVs Samsung, ese mismo sondeo.
 ///
 /// Altura total fija: los cambios de color, icono o animacion no
 /// alteran las dimensiones ni la posicion del componente.
@@ -87,7 +92,7 @@ class DeviceConnectionStatus extends StatelessWidget {
                 const SizedBox(width: 8),
                 Expanded(
                   child: _ChannelConnector(
-                    connected: device.wsConnected,
+                    visual: _channelVisual,
                     serverInset: serverInset,
                   ),
                 ),
@@ -106,6 +111,23 @@ class DeviceConnectionStatus extends StatelessWidget {
     if (!device.isOnline) return LinkVisual.disconnected;
     if (device.deviceState == 'idle') return LinkVisual.standby;
     return LinkVisual.connected;
+  }
+
+  // Canal de comandos: el camino real por el que el servidor entrega.
+  // TVs Samsung: su canal es la API propia del TV, sondeada por el
+  // backend (no existe WS); el sondeo las refleja exactamente igual
+  // que un heartbeat - online/active = entrega inmediata, online/idle
+  // = TV en espera (el encendido via WOL funciona), offline = sin
+  // respuesta. Los demas tipos: el WS de playback del cliente.
+  LinkVisual get _channelVisual {
+    if (device.commandsViaTvApi) {
+      if (!device.isOnline) return LinkVisual.disconnected;
+      if (device.deviceState == 'idle') return LinkVisual.standby;
+      return LinkVisual.connected;
+    }
+    return device.wsConnected
+        ? LinkVisual.connected
+        : LinkVisual.disconnected;
   }
 
   /// Distancia desde el borde derecho del contenido hasta el centro de
@@ -228,13 +250,16 @@ class _StatusDot extends StatelessWidget {
 /// la pastilla del servidor del encabezado: tramo horizontal que
 /// arranca en la pastilla, codo bajo la pastilla del servidor y tramo
 /// vertical que sube hacia ella. El circulo del canal va sobre el codo.
-/// Con canal vivo: trazo verde con puntos que viajan por el recorrido;
-/// sin canal: guiones rojos, sin animacion. El estado se entiende sin
-/// la animacion.
+/// Canal activo: trazo verde con puntos que viajan por el recorrido;
+/// en espera: trazo ambar solido sin animacion; sin canal: guiones
+/// rojos. El estado se entiende sin la animacion.
 class _ChannelConnector extends StatefulWidget {
-  const _ChannelConnector({required this.connected, required this.serverInset});
+  const _ChannelConnector({
+    required this.visual,
+    required this.serverInset,
+  });
 
-  final bool connected;
+  final LinkVisual visual;
 
   /// Distancia desde el borde derecho hasta el centro de la pastilla
   /// del servidor del encabezado: ancla el tramo vertical debajo de
@@ -255,16 +280,16 @@ class _ChannelConnectorState extends State<_ChannelConnector>
   @override
   void initState() {
     super.initState();
-    if (widget.connected) _phase.repeat();
+    if (widget.visual == LinkVisual.connected) _phase.repeat();
   }
 
   @override
   void didUpdateWidget(covariant _ChannelConnector oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // Solo anima con el canal vivo: nada de animacion permanente
+    // Solo anima con el canal activo: nada de animacion permanente
     // cuando el estado ya se conoce.
-    if (widget.connected == oldWidget.connected) return;
-    if (widget.connected) {
+    if (widget.visual == oldWidget.visual) return;
+    if (widget.visual == LinkVisual.connected) {
       _phase.repeat();
     } else {
       _phase.stop();
@@ -279,10 +304,13 @@ class _ChannelConnectorState extends State<_ChannelConnector>
 
   @override
   Widget build(BuildContext context) {
+    final label = switch (widget.visual) {
+      LinkVisual.connected => 'Canal de comandos activo',
+      LinkVisual.standby => 'Canal de comandos en espera',
+      LinkVisual.disconnected => 'Canal de comandos inactivo',
+    };
     return Semantics(
-      label: widget.connected
-          ? 'Canal de comandos activo'
-          : 'Canal de comandos inactivo',
+      label: label,
       child: ExcludeSemantics(
         child: AnimatedBuilder(
           animation: _phase,
@@ -301,7 +329,7 @@ class _ChannelConnectorState extends State<_ChannelConnector>
                 children: [
                   CustomPaint(
                     foregroundPainter: _ChannelPainter(
-                      connected: widget.connected,
+                      visual: widget.visual,
                       phase: _phase.value,
                       cornerX: cornerX,
                     ),
@@ -311,11 +339,7 @@ class _ChannelConnectorState extends State<_ChannelConnector>
                   Positioned(
                     left: cornerX - 9,
                     top: midY - 9,
-                    child: _StatusDot(
-                      visual: widget.connected
-                          ? LinkVisual.connected
-                          : LinkVisual.disconnected,
-                    ),
+                    child: _StatusDot(visual: widget.visual),
                   ),
                 ],
               );
@@ -329,11 +353,12 @@ class _ChannelConnectorState extends State<_ChannelConnector>
 
 /// Dibuja el recorrido del canal: flecha horizontal hacia la pastilla
 /// del dispositivo, tramo horizontal, codo bajo la pastilla del
-/// servidor, tramo vertical y flecha hacia arriba. Verde solido con
-/// canal vivo; guiones rojos sin canal.
+/// servidor, tramo vertical y flecha hacia arriba. Activo: verde
+/// solido con puntos viajeros; en espera: ambar solido estatico; sin
+/// canal: guiones rojos.
 class _ChannelPainter extends CustomPainter {
   const _ChannelPainter({
-    required this.connected,
+    required this.visual,
     required this.phase,
     required this.cornerX,
   });
@@ -344,9 +369,9 @@ class _ChannelPainter extends CustomPainter {
   static const double _wing = 4.5;
   static const double _top = 8;
 
-  final bool connected;
+  final LinkVisual visual;
 
-  /// Avance de los puntos viajeros (0..1), animado solo en verde.
+  /// Avance de los puntos viajeros (0..1), animado solo en activo.
   final double phase;
 
   /// Posicion horizontal del codo: centro de la pastilla del servidor.
@@ -356,16 +381,21 @@ class _ChannelPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final midY = size.height / 2;
     final startX = margin;
-    final color = connected
-        ? CauceColors.success
-        : CauceColors.error.withValues(alpha: 0.75);
+    final connected = visual == LinkVisual.connected;
+    final color = switch (visual) {
+      LinkVisual.connected => CauceColors.success,
+      LinkVisual.standby => CauceColors.alert,
+      LinkVisual.disconnected =>
+        CauceColors.error.withValues(alpha: 0.75),
+    };
     final stroke = Paint()
       ..color = color
       ..strokeWidth = 2
       ..style = PaintingStyle.stroke
       ..strokeCap = connected ? StrokeCap.round : StrokeCap.butt;
 
-    if (connected) {
+    if (visual != LinkVisual.disconnected) {
+      // Activo y en espera comparten trazo solido.
       canvas.drawLine(Offset(startX, midY), Offset(cornerX, midY), stroke);
       canvas.drawLine(Offset(cornerX, midY), Offset(cornerX, _top), stroke);
     } else {
@@ -429,7 +459,7 @@ class _ChannelPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _ChannelPainter oldDelegate) =>
-      connected != oldDelegate.connected ||
+      visual != oldDelegate.visual ||
       phase != oldDelegate.phase ||
       cornerX != oldDelegate.cornerX;
 }
