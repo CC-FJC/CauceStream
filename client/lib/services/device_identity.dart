@@ -97,4 +97,22 @@ class DeviceIdentity {
       return null;
     }
   }
+
+  /// ¿Corre el cliente en una TV (UI leanback: Google TV / Android TV)?
+  ///
+  /// Decide el modo de navegación de medios sin táctil (p. ej. el PDF
+  /// pasa páginas con el D-pad en vez de scroll continuo). null en
+  /// plataformas sin el canal (desktop, tests): el reproductor usa el
+  /// modo táctil por defecto.
+  static Future<bool?> resolveIsTelevision() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      return await _channel.invokeMethod<bool>('isTelevision') == true;
+    } on PlatformException catch (e) {
+      debugPrint('[CAUCE] No se pudo leer el modo de UI: ${e.message}');
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
 }

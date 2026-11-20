@@ -11,9 +11,11 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 
 import '../models/playback_message.dart';
+import '../services/device_identity.dart';
 import '../services/playback_socket_service.dart';
 import '../widgets/dvd_screensaver.dart';
 import '../widgets/kiosk_web_view.dart';
+import '../widgets/pdf_pages_view.dart';
 import '../widgets/river_loading_indicator.dart';
 
 /// Vista inyectable para un medio `url` (pruebas). Firma idéntica a la
@@ -87,8 +89,22 @@ class _AutoPlaybackScreenState extends State<AutoPlaybackScreen>
   File? _assignedVideoFile;
   File? _assignedImageFile;
   Uri? _assignedUrl;
-  File? _assignedPdfFile;
-  PdfController? _pdfController;
+
+  /// Documento PDF abierto para el modo [assignedPdf]: lo renderizan
+  /// las primitivas de pdfx por página (lista continua en tablet,
+  /// PageView con D-pad en TV).
+  PdfDocument? _pdfDocument;
+  bool _pdfTelevision = false;
+
+  /// ACK de "primera página en pantalla" del PDF corriendo: lo completa
+  /// el visor una sola vez; un cambio de medio lo limpia y el visor
+  /// viejo ya desmontado nunca ve el completer nuevo.
+  Completer<bool>? _pdfReady;
+
+  /// Mutex del render de páginas: pdfx/Android exige una página
+  /// nativa abierta a la vez; las peticiones se encadenan conservando
+  /// su resultado individual.
+  Future<void> _pdfMutex = Future<void>.value();
   String? _assignedMediaName;
 
   /// Medio `url` que ya está abierto en un Custom Tab fullscreen (webAR
@@ -388,7 +404,9 @@ class _AutoPlaybackScreenState extends State<AutoPlaybackScreen>
   }
 
   /// PDF asignado: se descarga como image/video y se renderiza con
-  /// pdfx. true SOLO cuando el documento terminó de cargar en pantalla.
+  /// las primitivas de pdfx. true SOLO cuando la primera página llegó
+  /// a pantalla (ACK del visor propio); la lista continua (tablet) o
+  /// el pager D-pad (TV) cargan el resto bajo demanda.
   @override
   Future<bool> showPdf(File file, AssignmentMedia media) async {
     final gen = ++_displayGen;
@@ -401,19 +419,26 @@ class _AutoPlaybackScreenState extends State<AutoPlaybackScreen>
     _disposePdf();
     try {
       final document = await PdfDocument.openFile(file.path);
+      final television = await DeviceIdentity.resolveIsTelevision() ?? false;
       if (_disposed || gen != _displayGen) {
-        await document.close();
+        if (!document.isClosed) await document.close();
         return false;
       }
-      final controller = PdfController(document: Future.value(document));
-      _pdfController = controller;
+      final ready = Completer<bool>();
+      // El completer queda capturado por el visor: aunque cambie el
+      // medio a mitad de carga, el ACK viejo nunca completa el nuevo.
       setState(() {
         _mode = _DisplayMode.assignedPdf;
-        _assignedPdfFile = file;
         _assignedMediaName = media.name;
+        _pdfDocument = document;
+        _pdfTelevision = television;
+        _pdfReady = ready;
         _initialized = false;
       });
-      final loaded = await _waitPdfLoaded(controller);
+      final loaded = await ready.future.timeout(
+        const Duration(seconds: 20),
+        onTimeout: () => false,
+      );
       if (_disposed || gen != _displayGen) return false;
       debugPrint(
         loaded
@@ -427,36 +452,62 @@ class _AutoPlaybackScreenState extends State<AutoPlaybackScreen>
     }
   }
 
-  /// Espera a que el PdfView termine de cargar (o falle) con timeout.
-  Future<bool> _waitPdfLoaded(PdfController controller) async {
-    final state = controller.loadingState;
-    if (state.value == PdfLoadingState.success) return true;
-    if (state.value == PdfLoadingState.error) return false;
-    final completer = Completer<bool>();
-    void listener() {
-      final s = state.value;
-      if (s == PdfLoadingState.success || s == PdfLoadingState.error) {
-        if (!completer.isCompleted) {
-          completer.complete(s == PdfLoadingState.success);
-        }
-      }
-    }
+  /// Espera del showPdf a que el visor confirme la primera página.
+  void _completePdfReady(Completer<bool> completer, bool rendered) {
+    if (!completer.isCompleted) completer.complete(rendered);
+  }
 
-    state.addListener(listener);
+  /// Render SERIALIZADO de una página (pdfx/Android no admite páginas
+  /// paralelas): getPage -> render a ancho de pantalla (tope 1920 px,
+  /// JPEG: el kiosk no necesita más para leer) -> close. null cuando
+  /// la página o el documento ya no existen.
+  Future<PdfPageBitmap?> _renderPdfPage(int pageNumber) {
+    final task = _pdfMutex.then((_) => _renderPdfPageNow(pageNumber));
+    _pdfMutex = task.then((_) {}, onError: (_) {});
+    return task;
+  }
+
+  Future<PdfPageBitmap?> _renderPdfPageNow(int pageNumber) async {
+    final document = _pdfDocument;
+    if (document == null || document.isClosed) return null;
+    if (!mounted) return null;
+    PdfPage? page;
     try {
-      return await completer.future.timeout(
-        const Duration(seconds: 20),
-        onTimeout: () => false,
+      page = await document.getPage(pageNumber);
+      if (!mounted || page.isClosed) return null;
+      final aspect = page.height / page.width;
+      final logicalWidth =
+          MediaQuery.maybeSizeOf(context)?.width ?? 1280.0;
+      final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0;
+      // Tope 1920 px: paneles 4K no compensan (memoria/decodificación)
+      // para un visor de kiosk sin zoom.
+      final renderWidth = (logicalWidth * dpr).clamp(560.0, 1920.0);
+      final image = await page.render(
+        width: renderWidth,
+        height: renderWidth * aspect,
+        format: PdfPageImageFormat.jpeg,
+        quality: 92,
+        backgroundColor: '#FFFFFF',
       );
+      if (image == null) return null;
+      return PdfPageBitmap(bytes: image.bytes, aspect: aspect);
     } finally {
-      state.removeListener(listener);
+      // Una página abierta bloquea la siguiente en el nativo.
+      await page?.close();
     }
   }
 
   void _disposePdf() {
-    _pdfController?.dispose();
-    _pdfController = null;
-    _assignedPdfFile = null;
+    final document = _pdfDocument;
+    _pdfDocument = null;
+    _pdfTelevision = false;
+    _pdfReady = null;
+    if (document == null || document.isClosed) return;
+    unawaited(
+      document.close().catchError((Object e) {
+        debugPrint('[CAUCE] Cerrando el PDF anterior: $e');
+      }),
+    );
   }
 
   @override
@@ -719,17 +770,24 @@ class _AutoPlaybackScreenState extends State<AutoPlaybackScreen>
   /// Medio `pdf`: render nativo a pantalla completa (pdfx). El D-pad
   /// del control navega el PageView; sin interacción queda en la página 1.
   Widget _buildAssignedPdf() {
-    final controller = _pdfController;
-    if (controller == null) return _buildLoading();
-    return IgnorePointer(
-      child: ColoredBox(
-        color: Colors.black,
-        child: PdfView(
-          key: ValueKey('pdf-view:${_assignedPdfFile?.path}'),
-          controller: controller,
-        ),
-      ),
+    final document = _pdfDocument;
+    if (document == null) return _buildLoading();
+    return PdfPagesView(
+      key: ValueKey('pdf-pages:${document.id}'),
+      pageCount: document.pagesCount,
+      renderPage: _renderPdfPage,
+      television: _pdfTelevision,
+      onFirstPageRendered: _onPdfFirstPageRendered,
     );
+  }
+
+  /// ACK del visor propio: la primera página llegó (o falló) a
+  /// pantalla; completa el showPdf en curso y se consume.
+  void _onPdfFirstPageRendered(bool rendered) {
+    final ready = _pdfReady;
+    if (ready == null) return;
+    _pdfReady = null;
+    _completePdfReady(ready, rendered);
   }
 
   void _completeUrlLoad(Uri url, bool displayed) {

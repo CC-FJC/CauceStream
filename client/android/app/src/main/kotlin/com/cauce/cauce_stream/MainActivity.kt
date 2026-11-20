@@ -139,6 +139,11 @@ class MainActivity : FlutterActivity() {
                         // pausa la app, pero la pantalla sigue activa).
                         result.success(isInteractive())
                     }
+                    "isTelevision" -> {
+                        // UI leanback (Google TV / Android TV): el
+                        // reproductor navega con D-pad (sin touch).
+                        result.success(isTelevisionUi())
+                    }
                     "reorderKioskToFront" -> {
                         // Trae la activity del kiosk al frente cuando
                         // el Custom Tab cerrado en espera quedó "zombie"
