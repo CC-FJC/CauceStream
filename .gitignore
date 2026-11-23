@@ -9,3 +9,7 @@
 # Artefacto accidental de redirecciones de Windows hechas en Git Bash
 # (p. ej. `comando > nul` crea un archivo llamado "nul").
 nul
+
+# Releases: binarios generados en dist/ (frontend y cliente por plataforma).
+# No se versionan; ver AGENTS.md "Preferencias de release".
+dist/

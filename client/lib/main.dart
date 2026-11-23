@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
+import 'package:window_manager/window_manager.dart';
 import 'config/constants.dart';
 import 'screens/auto_playback_screen.dart';
 import 'services/cauce_heartbeat_service.dart';
@@ -15,6 +18,11 @@ import 'services/power_executor.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await dotenv.load(fileName: '.env');
+  // Kiosk de escritorio: con CAUCE_FULLSCREEN=true la ventana arranca a
+  // pantalla completa en Windows/Linux/macOS (en tablets/TV la orienta-
+  // ción immersive de abajo ya cubre el modo). Un fallo del gestor de
+  // ventanas jamás debe tumbar el arranque: se loguea y se continúa.
+  await _applyDesktopWindowOptions();
   // Dispositivos con sensor (tablets) rotan solos entre vertical y
   // horizontal: todas las vistas del kiosk se adaptan a la orientación
   // del momento (video/imagen con contain, screensaver con bounds en
@@ -30,6 +38,37 @@ void main() async {
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
   final playbackService = await _startDeviceServices();
   runApp(CauceStreamApp(playbackService: playbackService));
+}
+
+/// Aplica las opciones de ventana del kiosk de escritorio: con
+/// `CAUCE_FULLSCREEN=true` la app nace directamente a pantalla completa
+/// desde `main` (antes de esperar el primer heartbeat), usando
+/// `window_manager`. En Android y web no existe el concepto de ventana:
+/// es un no-op. Si el plugin falla (escritorios sin el canal nativo),
+/// el arranque continúa en ventana normal.
+Future<void> _applyDesktopWindowOptions() async {
+  if (kIsWeb ||
+      !(Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
+    return;
+  }
+  try {
+    await windowManager.ensureInitialized();
+    final fullScreen = AppConfig.fullScreen;
+    await windowManager.waitUntilReadyToShow(
+      WindowOptions(
+        title: AppConfig.appName,
+        fullScreen: fullScreen,
+      ),
+      () async {
+        await windowManager.show();
+        await windowManager.focus();
+      },
+    );
+    debugPrint('[CAUCE] Ventana de escritorio: '
+        'fullscreen=${fullScreen ? 'sí' : 'no (CAUCE_FULLSCREEN ausente o false)'}');
+  } catch (e) {
+    debugPrint('[CAUCE] No se pudo configurar la ventana de escritorio: $e');
+  }
 }
 
 /// Arranca los servicios globales del protocolo de dispositivos:

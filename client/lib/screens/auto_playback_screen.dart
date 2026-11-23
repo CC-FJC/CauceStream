@@ -17,6 +17,7 @@ import '../widgets/dvd_screensaver.dart';
 import '../widgets/kiosk_web_view.dart';
 import '../widgets/pdf_pages_view.dart';
 import '../widgets/river_loading_indicator.dart';
+import '../widgets/windows_web_view.dart';
 
 /// Vista inyectable para un medio `url` (pruebas). Firma idéntica a la
 /// que usa la pantalla para montar el [KioskWebView] real.
@@ -120,15 +121,32 @@ class _AutoPlaybackScreenState extends State<AutoPlaybackScreen>
   /// libera la marca. Ver [_closeExternalUrlIfOpen].
   bool _externalCloseRetryOnResume = false;
 
+  /// Medio `url` abierto en el navegador DEL sistema sin handle
+  /// (Linux, o Windows con asignación 'external'): no hay control de
+  /// cierre, así que en pantalla solo queda la dirección. Nunca se
+  /// monta el WebView in-app para ese medio.
+  bool _assignedUrlSystemBrowser = false;
+
   /// Completers de carga pendientes por URL asignada (modo `url` con
   /// WebView in-app): el `showUrl` espera a que la web confirme en
   /// pantalla antes de devolver true.
   final Map<String, Completer<bool>> _urlLoadCompleters = {};
 
-  /// WebView in-app solo existe en Android/iOS (webview_flutter). En el
-  /// resto de plataformas el medio `url` se abre con el navegador del
-  /// sistema vía url_launcher.
+  /// WebView in-app: webview_flutter en Android/iOS y WebView2
+  /// (Edge/Chromium via flutter_inappwebview) en Windows. La web vive
+  /// dentro de la ventana del kiosk: cambiar de medio la desmonta y
+  /// el foco nunca sale. Linux/web siguen abriendo el navegador del
+  /// sistema por url_launcher.
   bool get _inAppWebViewSupported =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS ||
+          defaultTargetPlatform == TargetPlatform.windows);
+
+  /// Custom Tabs (pestaña fullscreen de Chrome sobre el kiosk con
+  /// keep-alive): solo Android/iOS. En Windows el modo `external`
+  /// abre el navegador del sistema (sin control de cierre).
+  bool get _customTabsSupported =>
       !kIsWeb &&
       (defaultTargetPlatform == TargetPlatform.android ||
           defaultTargetPlatform == TargetPlatform.iOS);
@@ -338,9 +356,9 @@ class _AutoPlaybackScreenState extends State<AutoPlaybackScreen>
     // el WebView in-app no captura en este dispositivo) abre en una
     // pestaña fullscreen de Chrome por encima del kiosk. El cliente
     // queda debajo, vivo y latiendo — NUNCA se trae al frente. Solo
-    // Android/iOS: el resto de plataformas cae al navegador del
-    // sistema igual (misma pieza de abajo).
-    if (displayMode == UrlDisplayMode.external && _inAppWebViewSupported) {
+    // Android/iOS; en Windows/Linux el modo external cae al
+    // navegador del sistema (misma pieza de abajo).
+    if (displayMode == UrlDisplayMode.external && _customTabsSupported) {
       final opened = await _openExternalUrl(url);
       if (_disposed || gen != _displayGen) return false;
       if (!opened) return false;
@@ -356,10 +374,12 @@ class _AutoPlaybackScreenState extends State<AutoPlaybackScreen>
       return true;
     }
 
-    if (!_inAppWebViewSupported) {
-      // Plataformas sin WebView in-app (Windows/Linux/web): la URL se
-      // abre con el navegador del sistema como aplicación externa
-      // (estándar de la plataforma); aquí solo se muestra la dirección.
+    // Navegador DEL sistema sin handle (Linux/web, y Windows cuando
+    // la asignación pidió 'external'): no hay forma de cerrarlo ni de
+    // volver el foco, así que en pantalla solo queda la dirección.
+    // La web visible corre ya en la app externa.
+    if (!_inAppWebViewSupported ||
+        displayMode == UrlDisplayMode.external) {
       try {
         final launched = await launchUrl(
           url,
@@ -374,6 +394,7 @@ class _AutoPlaybackScreenState extends State<AutoPlaybackScreen>
           _mode = _DisplayMode.assignedUrl;
           _assignedUrl = url;
           _assignedMediaName = media.name;
+          _assignedUrlSystemBrowser = true;
           _initialized = false;
         });
         debugPrint('[CAUCE] Medio url abierto en navegador externo: $url');
@@ -384,8 +405,10 @@ class _AutoPlaybackScreenState extends State<AutoPlaybackScreen>
       }
     }
 
-    // WebView in-app (Android/iOS): true SOLO cuando la página terminó
-    // de cargar en pantalla (UrlLoadGate dentro de KioskWebView).
+    // WebView in-app (Android/iOS via webview_flutter, Windows via
+    // WebView2): true SOLO cuando la página terminó de cargar en
+    // pantalla (UrlLoadGate dentro de la vista).
+    _assignedUrlSystemBrowser = false;
     final completer = Completer<bool>();
     _urlLoadCompleters[url.toString()] = completer;
     setState(() {
@@ -735,10 +758,11 @@ class _AutoPlaybackScreenState extends State<AutoPlaybackScreen>
     );
   }
 
-  /// Medio `url`: WebView in-app a pantalla completa cuando la plataforma
-  /// lo soporta (Android/iOS, p. ej. el iFFALCON G09 con Android 12);
-  /// en el resto la página ya se abrió en el navegador del sistema y aquí
-  /// solo se muestra la dirección.
+  /// Medio `url`: WebView in-app a pantalla completa cuando la
+  /// plataforma lo soporta — Android/iOS (webview_flutter) o Windows
+  /// (WebView2/Edge via flutter_inappwebview); en el resto (o cuando
+  /// la web ya se abrió en el navegador del sistema) solo se muestra
+  /// la dirección.
   Widget _buildAssignedUrl() {
     final url = _assignedUrl;
     if (url == null) return _buildLoading();
@@ -755,6 +779,17 @@ class _AutoPlaybackScreenState extends State<AutoPlaybackScreen>
       // deja reabrirla. Nunca se monta el WebView in-app (la
       // asignación decidió que este URL no va ahí).
       child = _buildExternalUrlCard(url);
+    } else if (_assignedUrlSystemBrowser) {
+      // Abierto en el navegador del sistema sin handle: imposible
+      // cerrarlo al cambiar de medio; solo queda la dirección.
+      child = _buildAssignedUrlText(url);
+    } else if (!kIsWeb &&
+        defaultTargetPlatform == TargetPlatform.windows) {
+      child = WindowsWebView(
+        key: ValueKey('windows-web-view:$url'),
+        initialUrl: url,
+        onLoadResult: (ok, _) => _completeUrlLoad(url, ok),
+      );
     } else if (_inAppWebViewSupported) {
       child = KioskWebView(
         key: ValueKey('kiosk-web-view:$url'),

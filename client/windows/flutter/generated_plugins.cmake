@@ -3,8 +3,12 @@
 #
 
 list(APPEND FLUTTER_PLUGIN_LIST
+  flutter_inappwebview_windows
   pdfx
+  screen_retriever_windows
   url_launcher_windows
+  video_player_win
+  window_manager
 )
 
 list(APPEND FLUTTER_FFI_PLUGIN_LIST

@@ -24,4 +24,13 @@ class AppConfig {
     if (value == null || value.trim().isEmpty) return null;
     return value.trim();
   }
+
+  /// Arranque a pantalla completa del kiosk en desktop (Windows/Linux/
+  /// macOS). Solo `true` (sin distinguir mayúsculas) activa el modo;
+  /// ausente o cualquier otro valor deja la ventana normal. En Android
+  /// no tiene efecto: ahí el fullscreen immersive ya lo aplica
+  /// `SystemChrome.setEnabledSystemUIMode` en `main.dart`.
+  static bool get fullScreen {
+    return dotenv.env['CAUCE_FULLSCREEN']?.trim().toLowerCase() == 'true';
+  }
 }
