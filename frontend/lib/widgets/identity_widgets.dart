@@ -8,6 +8,7 @@ import '../controllers/connectivity_controller.dart';
 import '../core/config/api_config.dart';
 import '../core/theme/cauce_colors.dart';
 import '../core/theme/cauce_theme.dart';
+import 'server_directory_sheet.dart';
 
 /// Palabras que puede mostrar [LanBadge] en su etiqueta; la mas ancha
 /// fija el ancho del texto para que la pastilla nunca cambie de tamano
@@ -23,9 +24,15 @@ const List<String> lanBadgeLabelWords = [
 
 /// Badge LAN de los encabezados y del login: refleja si la app puede
 /// hablar con el servidor Cauce (sondeo del endpoint de salud).
-/// Distingue activo, apagado y red inaccesible. Sin provider de
+/// Distingue activo, apagado (el host respondio pero no la API) y
+/// red inaccesible (nadie respondio). Sin provider de
 /// conectividad en el arbol (tests/preview) queda en estado neutro.
 /// Compacto y sin IPs ni errores tecnicos en pantalla.
+///
+/// Es un boton: abre el directorio de servidores (pares Nombre ->
+/// IP) para activar la ruta al backend (LAN, Tailscale...) sin
+/// recompilar. Sin provider de ServerDirectory (tests/preview) el
+/// tap no hace nada y queda informativo.
 class LanBadge extends StatelessWidget {
   const LanBadge({
     super.key,
@@ -42,27 +49,82 @@ class LanBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final status =
         context.watch<ConnectivityController?>()?.status ?? LanStatus.checking;
-    final (dotColor, label, semantics) = switch (status) {
-      LanStatus.active => (
-        CauceColors.success,
-        'Servidor\nActivo',
-        'Servidor Cauce activo',
+    return Semantics(
+      label: lanBadgeSemantics(status),
+      button: true,
+      // Tooltip con la URL activa del servidor: si el badge dice
+      // "Apagado" o "Red Inaccesible", aqui se confirma a que
+      // direccion se sondea.
+      child: Tooltip(
+        message: 'Servidor: ${ApiConfig.activeServerUrl}',
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => showServerDirectorySheet(context),
+          child: _LanBadgeView(
+            status: status,
+            compact: compact,
+            backgroundColor: backgroundColor,
+            foregroundColor: foregroundColor,
+          ),
+        ),
       ),
-      LanStatus.off => (
-        CauceColors.error,
-        'Servidor\nApagado',
-        'Servidor Cauce apagado',
+    );
+  }
+}
+
+/// Pastilla NO interactiva con el estado del servidor activo, en
+/// vivo: la usa el modal del directorio para mostrar si el destino
+/// responde a medida que se conmuta entre servidores.
+class ServerStatusPill extends StatelessWidget {
+  const ServerStatusPill({super.key, this.compact = true});
+
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final status =
+        context.watch<ConnectivityController?>()?.status ?? LanStatus.checking;
+    return Semantics(
+      label: lanBadgeSemantics(status),
+      child: Tooltip(
+        message: 'Servidor: ${ApiConfig.activeServerUrl}',
+        child: _LanBadgeView(status: status, compact: compact),
       ),
-      LanStatus.unreachable => (
-        CauceColors.brown,
-        'Red\nInaccesible',
-        'Red local inaccesible con el servidor Cauce',
-      ),
-      LanStatus.checking => (
-        CauceColors.peachSecondary,
-        'Comprobando',
-        'Comprobando el servidor Cauce',
-      ),
+    );
+  }
+}
+
+/// Etiqueta de accesibilidad del estado del badge/pastilla.
+String lanBadgeSemantics(LanStatus status) => switch (status) {
+      LanStatus.active => 'Servidor Cauce activo',
+      LanStatus.off => 'Servidor Cauce apagado',
+      LanStatus.unreachable => 'Red local inaccesible con el servidor Cauce',
+      LanStatus.checking => 'Comprobando el servidor Cauce',
+    };
+
+/// Visual compartido por [LanBadge] (tappable) y [ServerStatusPill]
+/// (estatica): punto pulsante de color + etiqueta de ancho fijo para
+/// que la pastilla nunca cambie de tamano al alternar de estado.
+class _LanBadgeView extends StatelessWidget {
+  const _LanBadgeView({
+    required this.status,
+    required this.compact,
+    this.backgroundColor,
+    this.foregroundColor,
+  });
+
+  final LanStatus status;
+  final bool compact;
+  final Color? backgroundColor;
+  final Color? foregroundColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final (dotColor, label) = switch (status) {
+      LanStatus.active => (CauceColors.success, 'Servidor\nActivo'),
+      LanStatus.off => (CauceColors.error, 'Servidor\nApagado'),
+      LanStatus.unreachable => (CauceColors.brown, 'Red\nInaccesible'),
+      LanStatus.checking => (CauceColors.peachSecondary, 'Comprobando'),
     };
     final style = TextStyle(
       fontFamily: CauceTheme.bodyFont,
@@ -86,37 +148,28 @@ class LanBadge extends StatelessWidget {
       )..layout();
       if (painter.width > labelWidth) labelWidth = painter.width;
     }
-    return Semantics(
-      label: semantics,
-      // Tooltip con la URL activa del servidor: si el badge dice
-      // "Apagado" o "Red Inaccesible", aqui se confirma a que
-      // direccion se sondea.
-      child: Tooltip(
-        message: 'Servidor: ${ApiConfig.activeServerUrl}',
-        child: Container(
-          padding: EdgeInsets.symmetric(
-            horizontal: compact ? 10 : 12,
-            vertical: 4,
-          ),
-          decoration: BoxDecoration(
-            color: backgroundColor ?? Colors.white.withValues(alpha: 0.72),
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(
-              color: CauceColors.brown.withValues(alpha: 0.10),
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _PulsingDot(color: dotColor, size: 7),
-              const SizedBox(width: 6),
-              SizedBox(
-                width: labelWidth,
-                child: Text(label, textAlign: TextAlign.center, style: style),
-              ),
-            ],
-          ),
+    return Container(
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? 10 : 12,
+        vertical: 4,
+      ),
+      decoration: BoxDecoration(
+        color: backgroundColor ?? Colors.white.withValues(alpha: 0.72),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: CauceColors.brown.withValues(alpha: 0.10),
         ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _PulsingDot(color: dotColor, size: 7),
+          const SizedBox(width: 6),
+          SizedBox(
+            width: labelWidth,
+            child: Text(label, textAlign: TextAlign.center, style: style),
+          ),
+        ],
       ),
     );
   }

@@ -24,11 +24,14 @@ enum LanStatus {
   /// La API del servidor responde correctamente (health OK).
   active,
 
-  /// Hay red local, pero el servidor no responde: maquina apagada,
-  /// puerto cerrado o respuesta distinta del contrato de salud.
+  /// El host RESPONDIO pero la API no esta sirviendo: puerto
+  /// cerrado (connection refused), conexion cortada o respuesta
+  /// que no cumple el contrato de salud. La maquina esta viva.
   off,
 
-  /// La red misma no responde: sin ruta, DNS caido, etc.
+  /// Nadie respondio: sin ruta, DNS caido, timeout silencioso o
+  /// tunel VPN (p. ej. Tailscale) sin salida al destino. Es lo que
+  /// se ve al sondear la LAN de la sala desde otra red.
   unreachable,
 }
 
@@ -84,6 +87,16 @@ class ConnectivityController extends ChangeNotifier
       ServerHealth.off => LanStatus.off,
       ServerHealth.unreachable => LanStatus.unreachable,
     });
+  }
+
+  /// Comprobacion inmediata fuera del ciclo: se usa tras un cambio
+  /// de servidor para que la pastilla refleje el destino nuevo sin
+  /// esperar al proximo tick. Marca "Comprobando" al instante (la
+  /// sonda puede tardar hasta dos veces el timeout) y es
+  /// idempotente: una sonda en curso absorbe las llamadas extra.
+  void refresh() {
+    _update(LanStatus.checking);
+    unawaited(_tick());
   }
 
   /// Solo notifica cuando el estado cambia: nada de reconstruir la

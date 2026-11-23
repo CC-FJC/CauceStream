@@ -1,10 +1,12 @@
 // Indicador LAN: sondeo del endpoint de salud del servidor Cauce
 // (GET /api/health -> {"status": "ok"}). Cubre los estados exigidos:
-// servidor respondiendo (active), servidor apagado (off: refused,
-// timeout, respuesta invalida) y red inaccesible (unreachable: sin
-// ruta o DNS caido), uso de la direccion local mientras Tailscale este
-// vacia, UI no bloqueada durante la comprobacion, recuperacion
-// automatica y reintento ante fallos transitorios de red.
+// servidor respondiendo (active), servidor que RESPONDIO pero no
+// sirve la API (off: connection refused, reset, respuesta invalida)
+// y red inaccesible (unreachable: timeout sin respuesta — p. ej. LAN
+// de la sala sondeada desde otra red o un tunel VPN sin salida —,
+// sin ruta o DNS caido), UI no bloqueada durante la comprobacion,
+// recuperacion automatica y reintento ante fallos transitorios de
+// red.
 import 'dart:async';
 import 'dart:io';
 
@@ -63,7 +65,8 @@ void main() {
       expect(await service.check(), ServerHealth.off);
     });
 
-    test('timeout de red reporta servidor apagado', () async {
+    test('timeout sin respuesta reporta red inaccesible (otra red o VPN '
+        'sin salida), nunca un apagado que nadie vio', () async {
       final service = ConnectivityService(
         client: MockClient((request) async {
           await Future<void>.delayed(const Duration(seconds: 30));
@@ -73,8 +76,32 @@ void main() {
         timeout: const Duration(milliseconds: 20),
       );
       final sw = Stopwatch()..start();
-      expect(await service.check(), ServerHealth.off);
+      expect(await service.check(), ServerHealth.unreachable);
       expect(sw.elapsed, lessThan(const Duration(seconds: 5)));
+    });
+
+    test('ETIMEDOUT del SO clasifica red inaccesible', () async {
+      final service = ConnectivityService(
+        client: MockClient((request) async {
+          throw SocketException(
+            'x',
+            osError: OSError('Connection timed out', 110),
+          );
+        }),
+        serverUrl: 'http://10.15.1.150:8000',
+      );
+      expect(await service.check(), ServerHealth.unreachable);
+    });
+
+    test('error de red sin clasificar reporta red inaccesible'
+        ' (no inventa un apagado)', () async {
+      final service = ConnectivityService(
+        client: MockClient(
+          (request) async => throw const SocketException('cosa rara'),
+        ),
+        serverUrl: 'http://10.15.1.150:8000',
+      );
+      expect(await service.check(), ServerHealth.unreachable);
     });
 
     test('un fallo transitorio se recupera en el reintento', () async {
@@ -159,9 +186,12 @@ void main() {
   });
 
   group('ApiConfig', () {
-    test('sin Tailscale configurada se usa unicamente la direccion local',
+    test('sin override de runtime el fallback es la direccion local',
         () {
-      expect(ApiConfig.serverTailscaleUrl, isEmpty);
+      // Tailscale esta configurada por defecto (semilla del
+      // directorio), pero es una opcion a activar: nunca un fallback
+      // automatico.
+      expect(ApiConfig.serverTailscaleUrl, isNotEmpty);
       expect(ApiConfig.activeServerUrl, ApiConfig.serverLocalUrl);
       expect(ApiConfig.apiBaseUrl, '${ApiConfig.serverLocalUrl}/api');
     });

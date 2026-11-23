@@ -163,6 +163,33 @@ class SessionController extends ChangeNotifier {
     }
   }
 
+  /// Verifica el PIN de una cuenta SIN abrir sesion: se usa para
+  /// confirmar acciones sensibles de configuracion (p. ej. eliminar
+  /// un servidor del directorio). Se apoya en el login real del
+  /// backend (mismo correo + PIN de 4 digitos) y descarta el token
+  /// resultante; la sesion vigente no se toca.
+  ///
+  /// Devuelve null cuando el PIN es correcto, o un mensaje legible
+  /// para la UI cuando no lo es / el servidor no responde.
+  Future<String?> verifyPin({
+    required String email,
+    required String pin,
+  }) async {
+    try {
+      await _authService.login(email: email, pin: pin);
+      return null;
+    } on ApiException catch (e) {
+      if (e.kind == ApiErrorKind.network) {
+        return 'No se pudo verificar el PIN: el servidor no responde.';
+      }
+      if (e.statusCode == 401) return 'Correo o PIN incorrectos.';
+      if (e.statusCode == 403) {
+        return 'La cuenta esta desactivada. Contacta al administrador.';
+      }
+      return e.message;
+    }
+  }
+
   /// Carga el perfil del usuario autenticado.
   ///
   /// El backend no expone `/users/me`: se consulta

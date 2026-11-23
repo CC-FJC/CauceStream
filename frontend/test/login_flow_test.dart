@@ -282,13 +282,11 @@ void main() {
 
     await tester.tap(find.byType(FilledButton));
     await tester.pump(); // "Conectando..." visible
-    expect(find.text('Conectando al servidor local de sala...'),
-        findsOneWidget);
+    expect(find.text('Conectando al servidor Cauce...'), findsOneWidget);
 
     await tester.pump(const Duration(seconds: 1));
     expect(requests, hasLength(1));
     // El feedback de conexion desaparece al completar el login.
-    expect(find.text('Conectando al servidor local de sala...'),
-        findsNothing);
+    expect(find.text('Conectando al servidor Cauce...'), findsNothing);
   });
 }

@@ -19,11 +19,20 @@ import 'services/role_service.dart';
 import 'services/room_service.dart';
 import 'services/thumbnail_service.dart';
 import 'services/user_service.dart';
+import 'session/server_directory.dart';
 import 'session/session_controller.dart';
 import 'session/token_storage.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Directorio de servidores (pares Nombre -> IP del MISMO backend):
+  // persistido solo en este dispositivo. load() aplica la URL activa
+  // (o siembra 'Local sala' + 'Tailscale' en el primer arranque) al
+  // override de ApiConfig antes de crear el cliente HTTP; desde la
+  // pastilla del login se puede conmutar sin reiniciar la app.
+  final servers = ServerDirectory();
+  await servers.load();
 
   final apiClient = ApiClient(baseUrl: ApiConfig.apiBaseUrl);
   final session = SessionController(
@@ -56,6 +65,14 @@ void main() {
   // (local o Tailscale, segun ApiConfig).
   final connectivity = ConnectivityController(service: ConnectivityService());
 
+  // Conmutacion en runtime: al activar otro par del directorio, el
+  // cliente compartido se redirige y la pastilla re-sondea el
+  // destino nuevo al instante.
+  servers.onActiveChanged = () {
+    apiClient.setBaseUrl(ApiConfig.apiBaseUrl);
+    connectivity.refresh();
+  };
+
   runApp(
     MultiProvider(
       providers: [
@@ -65,6 +82,7 @@ void main() {
         ChangeNotifierProvider.value(value: connectivity),
         ChangeNotifierProvider.value(value: room),
         ChangeNotifierProvider.value(value: users),
+        ChangeNotifierProvider.value(value: servers),
       ],
       child: const CauceApp(),
     ),

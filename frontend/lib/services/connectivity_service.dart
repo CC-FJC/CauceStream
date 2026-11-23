@@ -8,9 +8,15 @@
 /// activa y timeout) vive en [ApiConfig].
 ///
 /// El resultado distingue tres estados: la API responde
-/// ([ServerHealth.active]), la red local llega pero el servidor no
-/// responde ([ServerHealth.off], apagado) y la red misma no
-/// responde ([ServerHealth.unreachable], sin ruta ni DNS).
+/// ([ServerHealth.active]), el host respondio pero no sirve la API
+/// ([ServerHealth.off], puerto cerrado o contrato roto) y nadie
+/// respondio ([ServerHealth.unreachable], sin ruta, DNS, timeout —
+/// p. ej. LAN de la sala sondeada desde otra red o desde un tunel
+/// VPN sin salida).
+///
+/// El destino se resuelve en cada sonda: cuando el directorio de
+/// servidores activa otra ruta (LAN/Tailscale), el indicador la usa
+/// en el siguiente sondeo sin recrear el servicio.
 library;
 
 import 'dart:async';
@@ -27,14 +33,19 @@ enum ServerHealth {
   /// El backend respondio HTTP 200 con el contrato (`status: ok`).
   active,
 
-  /// Hay red local, pero el servidor no responde: la maquina esta
-  /// apagada (timeout), el puerto esta cerrado (connection refused)
-  /// o respondio algo distinto del contrato de salud.
+  /// Hubo una RESPUESTA TCP desde la maquina destino — el puerto esta
+  /// cerrado (connection refused), la conexion se corto (reset) o
+  /// respondio algo que no cumple el contrato de salud—: la maquina
+  /// esta viva y en la red, pero la API no esta sirviendo.
   off,
 
-  /// Ni siquiera hay ruta hacia la red: fallo de DNS, "network is
-  /// unreachable" o "no route to host". Sin LAN no hay nada que
-  /// sondear.
+  /// NADIE respondio: sin ruta hacia la red (ENETUNREACH,
+  /// EHOSTUNREACH), DNS caido, timeout silencioso (VPN sin salida al
+  /// destino, firewall que descarta) o un error de red sin
+  /// clasificar. Es lo mas prudente que puede afirmarse: no hubo
+  /// camino verificable hasta un servicio que escuche. Cubre el caso
+  /// "estoy en otra red" (p. ej. Tailscale con datos moviles
+  /// sondeando la IP de la LAN de la sala).
   unreachable,
 }
 
@@ -45,16 +56,23 @@ class ConnectivityService {
     Duration? timeout,
   }) : _client = client ?? http.Client(),
        timeout = timeout ?? ApiConfig.connectivityTimeout,
-       healthUrl =
-           '${serverUrl ?? ApiConfig.activeServerUrl}/api${ApiConfig.healthPath}';
+       serverUrl = _cleanServerUrl(serverUrl);
 
   final http.Client _client;
 
-  /// Endpoint de salud contra el que se comprueba el servidor.
-  final String healthUrl;
+  /// Servidor explicito para este sondeo (pruebas o sondas fijas).
+  /// Null: cada sonda usa la URL ACTIVA de [ApiConfig], de modo que
+  /// el indicador sigue los cambios de servidor en runtime sin
+  /// recrear el servicio.
+  final String? serverUrl;
 
   /// Espera maxima por comprobacion.
   final Duration timeout;
+
+  /// Endpoint de salud contra el que se comprueba el servidor
+  /// vigente.
+  String get healthUrl =>
+      '${serverUrl ?? ApiConfig.activeServerUrl}/api${ApiConfig.healthPath}';
 
   /// Sonda el endpoint de salud y clasifica el resultado en
   /// [ServerHealth]. Nunca lanza: cualquier fallo se traduce a un
@@ -95,10 +113,15 @@ class ConnectivityService {
       );
       return ServerHealth.off;
     } on TimeoutException {
-      // Dentro de la LAN, un SYN sin respuesta significa que la
-      // maquina del servidor esta apagada.
-      debugPrint('[Cauce] health $healthUrl timeout tras $timeout');
-      return ServerHealth.off;
+      // Nadie respondio dentro de la espera: tanto puede ser una
+      // maquina apagada en la LAN como un tunel VPN (Tailscale)
+      // descartando paquetes hacia una red a la que no pertenece el
+      // dispositivo. La pastilla no tiene forma de distinguirlo:
+      // reporta red inaccesible, nunca un "apagado" que no se vio.
+      debugPrint(
+        '[Cauce] health $healthUrl timeout tras $timeout sin respuesta',
+      );
+      return ServerHealth.unreachable;
     } on SocketException catch (e) {
       // El motivo del fallo queda en el log (adb logcat / flutter
       // logs) junto con la clasificacion elegida.
@@ -113,25 +136,37 @@ class ConnectivityService {
     }
   }
 
-  /// Clasifica un [SocketException] entre "servidor apagado" y "red
-  /// inaccesible" usando el codigo del SO y, como respaldo, el
-  /// mensaje (los codigos varian entre Android, Linux y Windows).
+  /// Normaliza el servidor explicito del constructor: null/vacio
+  /// significan "seguir la URL activa de [ApiConfig]".
+  static String? _cleanServerUrl(String? url) {
+    final clean = url?.trim() ?? '';
+    return clean.isEmpty ? null : clean;
+  }
+
+  /// Clasifica un [SocketException] entre "hubo respuesta del host"
+  /// ([ServerHealth.off]) y "nadie respondio"
+  /// ([ServerHealth.unreachable]) usando el codigo del SO y, como
+  /// respaldo, el mensaje (los codigos varian entre Android, Linux y
+  /// Windows). Prudente por defecto: lo que no respondio no puede
+  /// reportarse como servidor apagado.
   static ServerHealth _classifySocket(SocketException e) {
     final code = e.osError?.errorCode;
     final message = '${e.message} ${e.osError?.message}'.toLowerCase();
     switch (code) {
-      // Puerto cerrado o conexion interrumpida: la maquina respondio.
+      // El host RESPONDIO: puerto cerrado o conexion interrumpida
+      // (la maquina esta viva), o la pila de red sabe que el host
+      // esta abajo (nivel de enlace: se llego hasta su segmento).
       case 111: // ECONNREFUSED
       case 10061: // WSAECONNREFUSED
       case 104: // ECONNRESET
       case 10054: // WSAECONNRESET
-      // Sin respuesta del host: dentro de la LAN, maquina apagada.
-      case 110: // ETIMEDOUT
-      case 10060: // WSAETIMEDOUT
       case 112: // EHOSTDOWN
       case 10064: // WSAEHOSTDOWN
         return ServerHealth.off;
-      // Sin ruta hacia la red o hacia el host, o DNS caido.
+      // Nadie respondio ni hay ruta: la LAN de la sala desde otra
+      // red, un tunel VPN sin salida al destino, DNS caido...
+      case 110: // ETIMEDOUT
+      case 10060: // WSAETIMEDOUT
       case 101: // ENETUNREACH
       case 10051: // WSAENETUNREACH
       case 113: // EHOSTUNREACH
@@ -143,20 +178,20 @@ class ConnectivityService {
     }
     if (message.contains('refused') ||
         message.contains('reset') ||
-        message.contains('timed out') ||
-        message.contains('timeout') ||
         message.contains('host is down')) {
       return ServerHealth.off;
     }
     if (message.contains('unreachable') ||
         message.contains('no route') ||
+        message.contains('timed out') ||
+        message.contains('timeout') ||
         message.contains('host lookup') ||
         message.contains('no such host') ||
         message.contains('name or service not known')) {
       return ServerHealth.unreachable;
     }
-    // Codigo desconocido: se asume que la red local sigue viva y que
-    // fue el servidor el que no contesto.
-    return ServerHealth.off;
+    // Codigo desconocido: nadie confirmo un camino hasta el
+    // servidor. No se afirma que este apagado.
+    return ServerHealth.unreachable;
   }
 }

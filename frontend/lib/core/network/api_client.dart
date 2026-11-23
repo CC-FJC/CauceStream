@@ -23,7 +23,21 @@ class ApiClient {
     : _client = client ?? http.Client();
 
   final http.Client _client;
-  final String baseUrl;
+
+  /// URL base de la API (p. ej. `http://10.15.1.150:8000/api`).
+  /// Mutable en runtime: al ser compartido por todos los services,
+  /// redirigirlo cambia el destino de todas las peticiones
+  /// siguientes (main() lo hace cuando el directorio de servidores
+  /// activa otro par).
+  String baseUrl;
+
+  /// Redirige la base de la API (cambio de servidor en runtime).
+  /// Ignora cadenas vacias y asignaciones redundantes.
+  void setBaseUrl(String next) {
+    final clean = next.trim();
+    if (clean.isEmpty || clean == baseUrl) return;
+    baseUrl = clean;
+  }
   String? accessToken;
 
   Map<String, String> get _headers => {

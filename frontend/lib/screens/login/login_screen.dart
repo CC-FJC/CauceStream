@@ -109,7 +109,7 @@ class _LoginScreenState extends State<LoginScreen> {
       _feedback = (
         const Color(0xFFECFDF5),
         const Color(0xFF065F46),
-        'Conectando al servidor local de sala...',
+        'Conectando al servidor Cauce...',
       );
     });
 
