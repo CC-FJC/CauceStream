@@ -14,6 +14,7 @@ import 'package:cauce_stream/services/playback_socket_service.dart';
 import 'package:cauce_stream/services/playback_state.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -62,6 +63,17 @@ http.Response pendingResponse() => http.Response(
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  // Igual que cauce_heartbeat_service_test: el default del servicio
+  // consulta `cauce_stream/device` (isInteractive), canal que ahora el
+  // host Windows también tiene nativo; sin mock, el invokeMethod no
+  // completa dentro de fakeAsync y el latido inicial no viaja. El mock
+  // responde pantalla encendida (device_state "active"), como el
+  // hardware real del harness.
+  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      .setMockMethodCallHandler(const MethodChannel('cauce_stream/device'),
+          (call) async =>
+              call.method == 'isInteractive' ? true : null);
 
   setUp(() {
     // Los logs del servicio son útiles en producción; en pruebas, silencio.

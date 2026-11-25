@@ -5,6 +5,7 @@ import 'package:cauce_stream/services/cauce_heartbeat_service.dart';
 import 'package:cauce_stream/services/device_authorization.dart';
 import 'package:cauce_stream/services/playback_state.dart';
 import 'package:fake_async/fake_async.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -12,6 +13,18 @@ import 'package:http/testing.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  // El default del servicio consulta el canal nativo `cauce_stream/device`
+  // (isInteractive), que ahora también existe en Windows (runner C++) — y
+  // los tests corren en un host Windows. Sin mock, ese invokeMethod nunca
+  // completa dentro de fakeAsync y el primer latido no viaja. El mock
+  // responde como el hardware real del harness: pantalla encendida
+  // (device_state "active"); los demás métodos (MAC, nombre) quedan en
+  // null como en las plataformas sin canal.
+  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      .setMockMethodCallHandler(const MethodChannel('cauce_stream/device'),
+          (call) async =>
+              call.method == 'isInteractive' ? true : null);
 
   http.Response okResponse() => http.Response(
         jsonEncode({
@@ -339,6 +352,9 @@ void main() {
       deviceUid: 'SALA 1',
       client: client,
       resolveIpAddress: () async => '10.15.1.99',
+      // Este test aísla el fallback: sin canal nativo de pantalla
+      // (resolver null) el device_state cae al ciclo de vida.
+      resolveIsInteractive: () async => null,
     );
 
     expect(service.deviceState, 'active'); // en primer plano al arrancar

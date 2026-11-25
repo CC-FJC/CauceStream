@@ -2,6 +2,7 @@
 
 #include <optional>
 
+#include "cauce_power.h"
 #include "flutter/generated_plugin_registrant.h"
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
@@ -25,6 +26,12 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  // Control de energía del kiosk Windows (power.command por WS):
+  // notificaciones del monitor + evita que Windows suspenda el
+  // sistema mientras la app corre con la pantalla apagada.
+  cauce_power::Initialize(GetHandle());
+  cauce_power::RegisterChannels(
+      flutter_controller_->engine()->messenger());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -64,6 +71,11 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   switch (message) {
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
+      break;
+    case WM_POWERBROADCAST:
+      // Transiciones del monitor (encendido/apagado): alimenta
+      // `isInteractive` del canal cauce_stream/device.
+      cauce_power::OnPowerBroadcast(wparam, lparam);
       break;
   }
 

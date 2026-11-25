@@ -209,6 +209,11 @@ Future<void> _logPowerCapabilities(PowerExecutor executor) async {
 /// Ya-provisionado (TV Owner) o sin canal (desktop): no-op. Corre en
 /// segundo plano: nunca retrasa heartbeats ni WebSocket.
 Future<void> _ensurePowerProvisioning(PowerExecutor executor) async {
+  // Solo Android abre diálogos de aprovisionamiento (One UI, Device
+  // Admin, batería). En escritorio el canal nativo ya responde listo
+  // (Windows controla el monitor sin aprovisionamiento): pedirle los
+  // request* solo generaría ruido de log sin efecto real.
+  if (!Platform.isAndroid) return;
   try {
     final caps = await executor.capabilities();
     if (caps.deviceOwner) {
