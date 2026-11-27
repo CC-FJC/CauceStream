@@ -159,9 +159,48 @@ class Device {
     if (t.contains('tv')) return Icons.tv;
     if (t.contains('tablet')) return Icons.tablet;
     if (t.contains('raspberry')) return Icons.memory;
-    if (t == 'pc' || t.contains('computador')) return Icons.computer;
+    if (t.contains('pc') || t.contains('computador')) return Icons.computer;
     return Icons.category;
   }
+
+  /// Etiqueta legible del tipo para los encabezados de categoria del
+  /// Home y los subtitulos. Traduce los tipos canonicos del formulario
+  /// de registro (DeviceRegisterScreen.stationOptions) y algunos alias
+  /// historicos; para cualquier otro valor, formatea el texto crudo
+  /// (guiones bajos a espacios y mayuscula inicial).
+  static String typeLabelOf(String rawType) {
+    const labels = {
+      'google_tv': 'Google TV / Android TV',
+      'android_tv': 'Google TV / Android TV',
+      'samsung_tv': 'TV Samsung',
+      'samsung': 'TV Samsung',
+      'samsung tv': 'TV Samsung',
+      'samsung_tizen': 'TV Samsung',
+      'tizen_tv': 'TV Samsung',
+      'visor_vr': 'Visor VR',
+      'vr': 'Visor VR',
+      'tablet': 'Tablet',
+      'raspberry_pi': 'Raspberry Pi',
+      'raspberry': 'Raspberry Pi',
+      'windows_pc': 'PC Windows',
+      'pc': 'PC Windows',
+      'otro': 'Otro',
+    };
+    final t = rawType.trim().toLowerCase();
+    final label = labels[t];
+    if (label != null) return label;
+    if (t.isEmpty) return 'Otro';
+    // Tipos que ya vienen legibles (p. ej. 'TV', 'VR'): se respetan
+    // tal cual; los crudos en minusculas se formatean.
+    if (rawType.trim() != rawType.trim().toLowerCase()) {
+      return rawType.trim();
+    }
+    final formatted = t.replaceAll('_', ' ').trim();
+    if (formatted.isEmpty) return 'Otro';
+    return formatted[0].toUpperCase() + formatted.substring(1);
+  }
+
+  String get typeLabel => typeLabelOf(type);
 
   /// Tiempo transcurrido desde el ultimo heartbeat, en formato corto.
   /// null cuando el dispositivo nunca se ha comunicado.

@@ -27,7 +27,25 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
+/// Filtro activo de la lista de dispositivos del Home, controlado por
+/// las pastillas del resumen general.
+enum _DeviceFilter { total, activos, espera, desconectados }
+
 class _HomeScreenState extends State<HomeScreen> {
+  /// Filtro seleccionado; por defecto, el total de dispositivos
+  /// registrados.
+  _DeviceFilter _filter = _DeviceFilter.total;
+
+  /// Tocar de nuevo la pastilla del filtro activo lo desactiva y
+  /// vuelve al filtro general de dispositivos registrados.
+  void _selectFilter(_DeviceFilter filter) {
+    setState(() {
+      _filter = filter == _DeviceFilter.total || _filter == filter
+          ? _DeviceFilter.total
+          : filter;
+    });
+  }
+
   @override
   void initState() {
     super.initState();
@@ -75,13 +93,12 @@ class _HomeScreenState extends State<HomeScreen> {
                             active: controller.activeCount,
                             standby: controller.standbyCount,
                             offline: controller.offlineCount,
+                            selected: _filter,
+                            onFilterChanged: _selectFilter,
                           ),
-                          const SizedBox(height: 16),
-                          if (controller.firstOffline != null) ...[
-                            _UrgentAlertCard(device: controller.firstOffline!),
-                            const SizedBox(height: 24),
-                          ],
+                          const SizedBox(height: 24),
                           _DevicesSection(
+                            filter: _filter,
                             devices: controller.devices,
                             media: context
                                 .watch<MediaLibraryController>()
@@ -112,19 +129,25 @@ class _HomeScreenState extends State<HomeScreen> {
 
 /// Resumen general de la sala: subtitulo, total de dispositivos
 /// registrados y las tres pastillas de estado (icono + numero, sin
-/// palabras: cada estado se reconoce por su iconografia).
+/// palabras: cada estado se reconoce por su iconografia). Todas las
+/// pastillas son clicables y activan el filtro de la lista de
+/// dispositivos de abajo; la seleccionada cambia de color.
 class _GeneralSummary extends StatelessWidget {
   const _GeneralSummary({
     required this.total,
     required this.active,
     required this.standby,
     required this.offline,
+    required this.selected,
+    required this.onFilterChanged,
   });
 
   final int total;
   final int active;
   final int standby;
   final int offline;
+  final _DeviceFilter selected;
+  final ValueChanged<_DeviceFilter> onFilterChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -140,22 +163,33 @@ class _GeneralSummary extends StatelessWidget {
             color: CauceColors.peachOnSurface,
           ),
         ),
-        const SizedBox(height: 8),
-        // Total registrado en su propia pastilla, mas pequena que el
-        // subtitulo.
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-          decoration: BoxDecoration(
-            color: CauceColors.peachSurfaceContainer,
-            borderRadius: BorderRadius.circular(999),
-          ),
-          child: Text(
-            '$total dispositivos registrados',
-            style: const TextStyle(
-              fontFamily: CauceTheme.bodyFont,
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: CauceColors.peachOnSurfaceVariant,
+        const SizedBox(height: 12),
+        // Total registrado: pastilla a todo el ancho y mas grande que
+        // las de estado; es el filtro por defecto de la lista.
+        Semantics(
+          button: true,
+          selected: selected == _DeviceFilter.total,
+          child: _FilterPill(
+            selected: selected == _DeviceFilter.total,
+            background: CauceColors.peachSurfaceContainer,
+            selectedBackground: CauceColors.teal,
+            onTap: () => onFilterChanged(_DeviceFilter.total),
+            child: Container(
+              width: double.infinity,
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              child: Text(
+                '$total dispositivos registrados',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontFamily: CauceTheme.displayFont,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: selected == _DeviceFilter.total
+                      ? CauceColors.cream
+                      : CauceColors.peachOnSurfaceVariant,
+                ),
+              ),
             ),
           ),
         ),
@@ -170,6 +204,10 @@ class _GeneralSummary extends StatelessWidget {
                 iconColor: CauceColors.success,
                 background: CauceColors.peachSurfaceContainer,
                 valueColor: CauceColors.peachOnSurface,
+                selected: selected == _DeviceFilter.activos,
+                selectedBackground: CauceColors.success,
+                selectedContentColor: CauceColors.cream,
+                onTap: () => onFilterChanged(_DeviceFilter.activos),
               ),
             ),
             const SizedBox(width: 8),
@@ -181,6 +219,10 @@ class _GeneralSummary extends StatelessWidget {
                 iconColor: CauceColors.alert,
                 background: CauceColors.peachSurfaceContainerHighest,
                 valueColor: const Color(0xFF8A5A00),
+                selected: selected == _DeviceFilter.espera,
+                selectedBackground: CauceColors.alert,
+                selectedContentColor: CauceColors.brown,
+                onTap: () => onFilterChanged(_DeviceFilter.espera),
               ),
             ),
             const SizedBox(width: 8),
@@ -192,6 +234,10 @@ class _GeneralSummary extends StatelessWidget {
                 iconColor: CauceColors.error,
                 background: CauceColors.peachSurfaceContainerHigh,
                 valueColor: CauceColors.error,
+                selected: selected == _DeviceFilter.desconectados,
+                selectedBackground: CauceColors.error,
+                selectedContentColor: CauceColors.cream,
+                onTap: () => onFilterChanged(_DeviceFilter.desconectados),
               ),
             ),
           ],
@@ -203,7 +249,9 @@ class _GeneralSummary extends StatelessWidget {
 
 /// Pastilla de estado general: icono del estado arriba y numero abajo.
 /// Sin texto: el significado lo da el icono; la semántica sí conserva
-/// la etiqueta para lectores de pantalla.
+/// la etiqueta para lectores de pantalla. Clicable: activa su filtro
+/// en la lista de dispositivos y cambia de color al quedar
+/// seleccionada.
 class _MetricBadge extends StatelessWidget {
   const _MetricBadge({
     required this.icon,
@@ -212,6 +260,10 @@ class _MetricBadge extends StatelessWidget {
     required this.iconColor,
     required this.background,
     required this.valueColor,
+    required this.selected,
+    required this.selectedBackground,
+    required this.selectedContentColor,
+    required this.onTap,
   });
 
   final IconData icon;
@@ -220,220 +272,90 @@ class _MetricBadge extends StatelessWidget {
   final Color iconColor;
   final Color background;
   final Color valueColor;
+  final bool selected;
+  final Color selectedBackground;
+  final Color selectedContentColor;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     return Semantics(
       label: '$value $label',
+      button: true,
+      selected: selected,
       child: ExcludeSemantics(
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 14),
-          decoration: BoxDecoration(
-            color: background,
-            borderRadius: BorderRadius.circular(22),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.05),
-                blurRadius: 6,
-                offset: const Offset(0, 2),
-              ),
-            ],
-          ),
-          child: Column(
-            children: [
-              Icon(icon, size: 24, color: iconColor),
-              const SizedBox(height: 4),
-              Text(
-                value,
-                style: TextStyle(
-                  fontFamily: CauceTheme.displayFont,
-                  fontSize: 22,
-                  fontWeight: FontWeight.w700,
-                  color: valueColor,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _UrgentAlertCard extends StatelessWidget {
-  const _UrgentAlertCard({required this.device});
-
-  final Device device;
-
-  void _notAvailable(BuildContext context) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text(
-          'El reinicio remoto de nodos llega en una fase posterior.',
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final lastSeen = device.relativeLastSeen;
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: CauceColors.maroon,
-        borderRadius: BorderRadius.circular(24),
-        boxShadow: [
-          BoxShadow(
-            color: CauceColors.maroon.withValues(alpha: 0.35),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Column(
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: CauceColors.cream.withValues(alpha: 0.15),
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: const Icon(
-                  Icons.tv_off,
-                  size: 22,
-                  color: CauceColors.peachSecondaryFixedDim,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            device.name,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontFamily: CauceTheme.displayFont,
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
-                              color: CauceColors.cream,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        const _AlertPill(),
-                      ],
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      lastSeen == null
-                          ? 'El dispositivo nunca ha reportado un latido al '
-                                'servidor. Verifica su conexion con la red de la sala.'
-                          : 'Sin latidos desde el servidor $lastSeen. Verifica '
-                                'la conexion del equipo con la red de la sala.',
-                      style: const TextStyle(
-                        fontFamily: CauceTheme.bodyFont,
-                        fontSize: 12,
-                        color: CauceColors.cream,
-                        height: 1.4,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: Colors.black.withValues(alpha: 0.10),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Row(
+        child: _FilterPill(
+          selected: selected,
+          background: background,
+          selectedBackground: selectedBackground,
+          onTap: onTap,
+          child: Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(vertical: 14),
+            child: Column(
               children: [
-                const Icon(Icons.router, size: 14, color: CauceColors.cream),
-                const SizedBox(width: 6),
+                Icon(
+                  icon,
+                  size: 24,
+                  color: selected ? selectedContentColor : iconColor,
+                ),
+                const SizedBox(height: 4),
                 Text(
-                  'IP: ${device.ipAddress ?? 'no reportada'}',
+                  value,
                   style: TextStyle(
-                    fontFamily: CauceTheme.bodyFont,
-                    fontSize: 11,
-                    color: CauceColors.cream.withValues(alpha: 0.8),
+                    fontFamily: CauceTheme.displayFont,
+                    fontSize: 22,
+                    fontWeight: FontWeight.w700,
+                    color: selected ? selectedContentColor : valueColor,
                   ),
                 ),
-                const Spacer(),
-                _RebootButton(onTap: () => _notAvailable(context)),
               ],
             ),
           ),
-        ],
-      ),
-    );
-  }
-}
-
-class _AlertPill extends StatelessWidget {
-  const _AlertPill();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-      decoration: BoxDecoration(
-        color: CauceColors.error,
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: const Text(
-        'DESCONECTADO',
-        style: TextStyle(
-          fontFamily: CauceTheme.bodyFont,
-          fontSize: 9,
-          fontWeight: FontWeight.w700,
-          color: Colors.white,
         ),
       ),
     );
   }
 }
 
-class _RebootButton extends StatelessWidget {
-  const _RebootButton({required this.onTap});
+/// Pastilla clicable del resumen: fondo inactivo [background] y fondo
+/// activo [selectedBackground] cuando su filtro esta seleccionado.
+class _FilterPill extends StatelessWidget {
+  const _FilterPill({
+    required this.selected,
+    required this.background,
+    required this.selectedBackground,
+    required this.onTap,
+    required this.child,
+  });
 
+  final bool selected;
+  final Color background;
+  final Color selectedBackground;
   final VoidCallback onTap;
+  final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    return TextButton(
-      onPressed: onTap,
-      style: TextButton.styleFrom(
-        backgroundColor: CauceColors.peachPrimaryContainer,
-        foregroundColor: CauceColors.cream,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        shape: const StadiumBorder(),
-      ),
-      child: const Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.restart_alt, size: 16),
-          SizedBox(width: 6),
-          Text(
-            'Reiniciar Nodo',
-            style: TextStyle(
-              fontFamily: CauceTheme.displayFont,
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-            ),
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(22),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.05),
+            blurRadius: 6,
+            offset: const Offset(0, 2),
           ),
         ],
+      ),
+      child: Material(
+        color: selected ? selectedBackground : background,
+        borderRadius: BorderRadius.circular(22),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(22),
+          onTap: onTap,
+          child: child,
+        ),
       ),
     );
   }
@@ -442,6 +364,7 @@ class _RebootButton extends StatelessWidget {
 class _DevicesSection extends StatelessWidget {
   const _DevicesSection({
     required this.devices,
+    required this.filter,
     required this.media,
     required this.loading,
     required this.errorMessage,
@@ -450,46 +373,189 @@ class _DevicesSection extends StatelessWidget {
 
   final List<Device> devices;
 
+  /// Filtro activo de las pastillas del resumen general.
+  final _DeviceFilter filter;
+
   /// Biblioteca para resolver el nombre del medio en reproduccion.
   final List<Media> media;
   final bool loading;
   final String? errorMessage;
   final VoidCallback? onRetry;
 
+  /// Indica si el dispositivo entra en el filtro activo.
+  static bool _matchesFilter(Device device, _DeviceFilter filter) {
+    switch (filter) {
+      case _DeviceFilter.total:
+        return true;
+      case _DeviceFilter.activos:
+        return device.isActive;
+      case _DeviceFilter.espera:
+        return device.isStandby;
+      case _DeviceFilter.desconectados:
+        return !device.isOnline;
+    }
+  }
+
+  /// Orden alfabetico por nombre, sin distinguir mayusculas.
+  static int _compareNames(Device a, Device b) =>
+      a.name.toLowerCase().compareTo(b.name.toLowerCase());
+
   @override
   Widget build(BuildContext context) {
+    final Widget list;
+    if (loading && devices.isEmpty) {
+      list = const Padding(
+        padding: EdgeInsets.symmetric(vertical: 24),
+        child: Center(
+          child: CircularProgressIndicator(color: CauceColors.peachPrimary),
+        ),
+      );
+    } else if (errorMessage != null && devices.isEmpty) {
+      list = _SectionError(message: errorMessage!, onRetry: onRetry);
+    } else if (devices.isEmpty) {
+      list = const _EmptyDevices();
+    } else {
+      final filtered = devices
+          .where((device) => _matchesFilter(device, filter))
+          .toList()
+        ..sort(_compareNames);
+      list = filtered.isEmpty
+          ? const _EmptyFiltered()
+          : _DeviceGroups(devices: filtered, media: media);
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            const Text(
-              'DISPOSITIVOS',
-              style: TextStyle(
-                fontFamily: CauceTheme.displayFont,
-                fontSize: 20,
-                fontWeight: FontWeight.w700,
-                color: CauceColors.peachOnSurface,
-              ),
-            ),
-          ],
+        const Text(
+          'DISPOSITIVOS',
+          style: TextStyle(
+            fontFamily: CauceTheme.displayFont,
+            fontSize: 20,
+            fontWeight: FontWeight.w700,
+            color: CauceColors.peachOnSurface,
+          ),
         ),
         const SizedBox(height: 6),
-        if (loading && devices.isEmpty)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 24),
-            child: Center(
-              child: CircularProgressIndicator(color: CauceColors.peachPrimary),
-            ),
-          )
-        else if (errorMessage != null && devices.isEmpty)
-          _SectionError(message: errorMessage!, onRetry: onRetry)
-        else if (devices.isEmpty)
-          const _EmptyDevices()
-        else
-          for (final device in devices)
-            _StationRow(device: device, media: media),
+        list,
       ],
+    );
+  }
+}
+
+/// Lista agrupada por tipo: texto pequeno y claro con el nombre de la
+/// categoria y, debajo, sus dispositivos en orden alfabetico. Una barra
+/// horizontal divide las categorias; la agrupacion se conserva con
+/// cualquier filtro activo y solo aparecen categorias con dispositivos
+/// que cumplen el filtro.
+class _DeviceGroups extends StatelessWidget {
+  const _DeviceGroups({required this.devices, required this.media});
+
+  /// Dispositivos ya filtrados y ordenados por nombre.
+  final List<Device> devices;
+
+  /// Biblioteca para resolver el nombre del medio en reproduccion.
+  final List<Media> media;
+
+  @override
+  Widget build(BuildContext context) {
+    // Agrupo por etiqueta de tipo; el orden de insercion del mapa
+    // conserva la lista ya ordenada por nombre dentro de cada grupo.
+    final groups = <String, List<Device>>{};
+    for (final device in devices) {
+      (groups[device.typeLabel] ??= []).add(device);
+    }
+    final categories = groups.keys.toList()
+      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var i = 0; i < categories.length; i++) ...[
+          if (i > 0) const _CategoryDivider(),
+          _CategoryHeader(label: categories[i]),
+          for (final device in groups[categories[i]]!)
+            _StationRow(device: device, media: media),
+        ],
+      ],
+    );
+  }
+}
+
+/// Encabezado de categoria: texto pequeno y claro con el nombre del
+/// tipo, antes de la lista de dispositivos de esa categoria.
+class _CategoryHeader extends StatelessWidget {
+  const _CategoryHeader({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 6, bottom: 8),
+      child: Text(
+        label,
+        style: const TextStyle(
+          fontFamily: CauceTheme.bodyFont,
+          fontSize: 12,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.3,
+          color: CauceColors.peachOnSurfaceVariant,
+        ),
+      ),
+    );
+  }
+}
+
+/// Barra horizontal clara que separa las categorias de la lista.
+class _CategoryDivider extends StatelessWidget {
+  const _CategoryDivider();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Padding(
+      padding: EdgeInsets.symmetric(vertical: 14),
+      child: Divider(
+        height: 1,
+        thickness: 1.5,
+        color: CauceColors.peachSurfaceDim,
+      ),
+    );
+  }
+}
+
+/// Estado vacio de la lista cuando el filtro activo de las pastillas
+/// no arroja dispositivos.
+class _EmptyFiltered extends StatelessWidget {
+  const _EmptyFiltered();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: CauceColors.peachSurfaceContainer,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.filter_alt_off,
+            size: 22,
+            color: CauceColors.peachSecondary,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              'No hay dispositivos en este estado.',
+              style: const TextStyle(
+                fontFamily: CauceTheme.bodyFont,
+                fontSize: 12,
+                height: 1.4,
+                color: CauceColors.peachOnSurfaceVariant,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -671,7 +737,7 @@ class _StationRow extends StatelessWidget {
                         )
                       else
                         Text(
-                          device.subtitle,
+                          device.typeLabel,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontFamily: CauceTheme.bodyFont,

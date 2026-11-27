@@ -233,13 +233,4 @@ class DevicesController extends ChangeNotifier with WidgetsBindingObserver {
   /// el total del inventario.
   int get activeCount => _devices.where((d) => d.isActive).length;
   int get standbyCount => _devices.where((d) => d.isStandby).length;
-
-  /// Primer dispositivo desconectado, para la alerta de la pantalla de
-  /// Inicio.
-  Device? get firstOffline {
-    for (final d in _devices) {
-      if (!d.isOnline) return d;
-    }
-    return null;
-  }
 }
