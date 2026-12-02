@@ -39,7 +39,7 @@ abstract class PlaybackApplier {
   /// reproducción comenzó.
   Future<bool> showVideo(File file, AssignmentMedia media);
 
-  /// Muestra un PDF ya descargado (render nativo con pdfx). true solo
+  /// Muestra un PDF ya descargado (render nativo con pdfrx). true solo
   /// cuando el documento cargó y quedó en pantalla.
   Future<bool> showPdf(File file, AssignmentMedia media);
 

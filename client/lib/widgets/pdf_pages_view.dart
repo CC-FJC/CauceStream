@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/services.dart';
 
-/// Bitmap de una página de PDF ya renderizada por el adaptador pdfx
+/// Bitmap de una página de PDF ya renderizada por el adaptador pdfrx
 /// (bytes decodificables por Image.memory + relación alto/ancho real
 /// de la página, para dimensionar el tile antes de decodificar).
 class PdfPageBitmap {
@@ -21,7 +21,7 @@ class PdfPageBitmap {
 }
 
 /// Reproductor de PDF del kiosk, sobre un [renderPage] inyectable
-/// (pdfx en producción, fakes en pruebas).
+/// (pdfrx en producción, fakes en pruebas).
 ///
 /// Dos perfiles de navegación:
 /// - **Tablet** ([television] false): lista vertical CONTINUA; cada
@@ -50,7 +50,7 @@ class PdfPagesView extends StatefulWidget {
 
   /// (número de página 1-based) -> bitmap o null si la página no se
   /// pudo renderizar. El contrato del adaptador garantiza serialización
-  /// (pdfx/Android no permite renderizado paralelo).
+  /// (pdfium no permite renderizado paralelo).
   final Future<PdfPageBitmap?> Function(int pageNumber) renderPage;
 
   /// Perfil TV: PageView + control remoto. Tablet: lista continua.

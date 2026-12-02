@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:window_manager/window_manager.dart';
+import 'package:fvp/fvp.dart' as fvp;
 import 'config/constants.dart';
 import 'screens/auto_playback_screen.dart';
 import 'services/cauce_heartbeat_service.dart';
@@ -18,6 +19,7 @@ import 'services/power_executor.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await dotenv.load(fileName: '.env');
+  _selectVideoBackend();
   // Kiosk de escritorio: con CAUCE_FULLSCREEN=true la ventana arranca a
   // pantalla completa en Windows/Linux/macOS (en tablets/TV la orienta-
   // ción immersive de abajo ya cubre el modo). Un fallo del gestor de
@@ -38,6 +40,34 @@ void main() async {
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
   final playbackService = await _startDeviceServices();
   runApp(CauceStreamApp(playbackService: playbackService));
+}
+
+/// Selecciona el backend del reproductor de video del kiosk.
+///
+/// En Linux `video_player` no tiene implementación oficial: fvp (libmdk,
+/// decoders VAAPI por hardware) la provee implementando la misma
+/// `VideoPlayerPlatform`, de modo que TODO el código de reproducción
+/// (`VideoPlayerController`, watchdog, bucle, recuperación) queda intacto.
+///
+/// El auto-registro de fvp (dartPluginClass, corre antes de `main`) toma
+/// TODAS las plataformas, desplazando al ExoPlayer parcheado de las TVs
+/// Android y a `video_player_win` del kiosk de Windows. Por eso se llama
+/// aquí de forma explícita y acotada:
+/// - Linux: fvp se queda como implementación.
+/// - Resto: se restaura la implementación previa que fvp desplazó
+///   (el propio fvp mantiene la referencia y la devuelve al ver la
+///   plataforma fuera de la lista).
+void _selectVideoBackend() {
+  if (kIsWeb) return;
+  fvp.registerWith(
+    options: {
+      'platforms': Platform.isLinux ? ['linux'] : const <String>[],
+    },
+  );
+  debugPrint(
+    '[CAUCE] Backend de video: '
+    '${Platform.isLinux ? 'fvp/libmdk' : 'oficial de la plataforma'}',
+  );
 }
 
 /// Aplica las opciones de ventana del kiosk de escritorio: con

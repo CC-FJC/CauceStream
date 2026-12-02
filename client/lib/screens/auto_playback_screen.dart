@@ -1,12 +1,13 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_custom_tabs/flutter_custom_tabs.dart' as custom_tabs;
-import 'package:pdfx/pdfx.dart';
+import 'package:pdfrx/pdfrx.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 
@@ -17,7 +18,7 @@ import '../widgets/dvd_screensaver.dart';
 import '../widgets/kiosk_web_view.dart';
 import '../widgets/pdf_pages_view.dart';
 import '../widgets/river_loading_indicator.dart';
-import '../widgets/windows_web_view.dart';
+import '../widgets/desktop_web_view.dart';
 
 /// Vista inyectable para un medio `url` (pruebas). Firma idéntica a la
 /// que usa la pantalla para montar el [KioskWebView] real.
@@ -30,9 +31,10 @@ class AutoPlaybackScreen extends StatefulWidget {
   final PlaybackSocketService? playbackService;
   final bool retryOnError;
 
-  /// En producción es null: el medio `url` se monta con [KioskWebView]
-  /// (WebView in-app) o, en plataformas sin WebView in-app, se abre con
-  /// el navegador del sistema. En pruebas permite sustituir la vista.
+  /// En producción es null: el medio `url` se monta con el WebView
+  /// in-app de la plataforma ([KioskWebView], [DesktopWebView]) o, en
+  /// plataformas sin WebView in-app, se abre con el navegador del
+  /// sistema. En pruebas permite sustituir la vista.
   final UrlViewBuilder? urlViewBuilder;
 
   const AutoPlaybackScreen({
@@ -62,7 +64,7 @@ enum _DisplayMode {
   /// (o navegador externo en plataformas sin WebView in-app).
   assignedUrl,
 
-  /// Documento PDF asignado por Cauce (render nativo con pdfx).
+  /// Documento PDF asignado por Cauce (render nativo con pdfrx).
   assignedPdf,
 }
 
@@ -92,9 +94,11 @@ class _AutoPlaybackScreenState extends State<AutoPlaybackScreen>
   Uri? _assignedUrl;
 
   /// Documento PDF abierto para el modo [assignedPdf]: lo renderizan
-  /// las primitivas de pdfx por página (lista continua en tablet,
-  /// PageView con D-pad en TV).
-  PdfDocument? _pdfDocument;
+  /// las primitivas de pdfrx por página (lista continua en tablet,
+  /// PageView con D-pad en TV), dentro de un handle que rastrea su
+  /// estado de disposal (pdfrx no expone isClosed y sus renders en
+  /// vuelo deben saber si el documento ya se liberó).
+  _PdfDocHandle? _pdfDocument;
   bool _pdfTelevision = false;
 
   /// ACK de "primera página en pantalla" del PDF corriendo: lo completa
@@ -102,9 +106,8 @@ class _AutoPlaybackScreenState extends State<AutoPlaybackScreen>
   /// viejo ya desmontado nunca ve el completer nuevo.
   Completer<bool>? _pdfReady;
 
-  /// Mutex del render de páginas: pdfx/Android exige una página
-  /// nativa abierta a la vez; las peticiones se encadenan conservando
-  /// su resultado individual.
+  /// Mutex del render de páginas: pdfium no es thread-safe, así que
+  /// los renders se encolan conservando su resultado individual.
   Future<void> _pdfMutex = Future<void>.value();
   String? _assignedMediaName;
 
@@ -122,7 +125,7 @@ class _AutoPlaybackScreenState extends State<AutoPlaybackScreen>
   bool _externalCloseRetryOnResume = false;
 
   /// Medio `url` abierto en el navegador DEL sistema sin handle
-  /// (Linux, o Windows con asignación 'external'): no hay control de
+  /// (escritorio con asignación 'external', o web): no hay control de
   /// cierre, así que en pantalla solo queda la dirección. Nunca se
   /// monta el WebView in-app para ese medio.
   bool _assignedUrlSystemBrowser = false;
@@ -132,16 +135,18 @@ class _AutoPlaybackScreenState extends State<AutoPlaybackScreen>
   /// pantalla antes de devolver true.
   final Map<String, Completer<bool>> _urlLoadCompleters = {};
 
-  /// WebView in-app: webview_flutter en Android/iOS y WebView2
-  /// (Edge/Chromium via flutter_inappwebview) en Windows. La web vive
-  /// dentro de la ventana del kiosk: cambiar de medio la desmonta y
-  /// el foco nunca sale. Linux/web siguen abriendo el navegador del
+  /// WebView in-app: webview_flutter en Android/iOS; WebView2
+  /// (Edge/Chromium) en Windows y WPE WebKit en Linux, ambos via
+  /// flutter_inappwebview ([DesktopWebView]). La web vive dentro de
+  /// la ventana del kiosk: cambiar de medio la desmonta y el foco
+  /// nunca sale. En web (kIsWeb) sigue sin WebView: navegador del
   /// sistema por url_launcher.
   bool get _inAppWebViewSupported =>
       !kIsWeb &&
       (defaultTargetPlatform == TargetPlatform.android ||
           defaultTargetPlatform == TargetPlatform.iOS ||
-          defaultTargetPlatform == TargetPlatform.windows);
+          defaultTargetPlatform == TargetPlatform.windows ||
+          defaultTargetPlatform == TargetPlatform.linux);
 
   /// Custom Tabs (pestaña fullscreen de Chrome sobre el kiosk con
   /// keep-alive): solo Android/iOS. En Windows el modo `external`
@@ -427,7 +432,7 @@ class _AutoPlaybackScreenState extends State<AutoPlaybackScreen>
   }
 
   /// PDF asignado: se descarga como image/video y se renderiza con
-  /// las primitivas de pdfx. true SOLO cuando la primera página llegó
+  /// las primitivas de pdfrx. true SOLO cuando la primera página llegó
   /// a pantalla (ACK del visor propio); la lista continua (tablet) o
   /// el pager D-pad (TV) cargan el resto bajo demanda.
   @override
@@ -441,10 +446,10 @@ class _AutoPlaybackScreenState extends State<AutoPlaybackScreen>
     _failPendingUrlLoads();
     _disposePdf();
     try {
-      final document = await PdfDocument.openFile(file.path);
+      final handle = _PdfDocHandle(await PdfDocument.openFile(file.path));
       final television = await DeviceIdentity.resolveIsTelevision() ?? false;
       if (_disposed || gen != _displayGen) {
-        if (!document.isClosed) await document.close();
+        await handle.dispose();
         return false;
       }
       final ready = Completer<bool>();
@@ -453,7 +458,7 @@ class _AutoPlaybackScreenState extends State<AutoPlaybackScreen>
       setState(() {
         _mode = _DisplayMode.assignedPdf;
         _assignedMediaName = media.name;
-        _pdfDocument = document;
+        _pdfDocument = handle;
         _pdfTelevision = television;
         _pdfReady = ready;
         _initialized = false;
@@ -480,9 +485,10 @@ class _AutoPlaybackScreenState extends State<AutoPlaybackScreen>
     if (!completer.isCompleted) completer.complete(rendered);
   }
 
-  /// Render SERIALIZADO de una página (pdfx/Android no admite páginas
-  /// paralelas): getPage -> render a ancho de pantalla (tope 1920 px,
-  /// JPEG: el kiosk no necesita más para leer) -> close. null cuando
+  /// Render SERIALIZADO de una página: pdfium no es thread-safe, así
+  /// que las peticiones se encadenan conservando su resultado (y sin
+  /// pisar un dispose en vuelo). Render a ancho de pantalla (tope
+  /// 1920 px, PNG: el kiosk no necesita más para leer). null cuando
   /// la página o el documento ya no existen.
   Future<PdfPageBitmap?> _renderPdfPage(int pageNumber) {
     final task = _pdfMutex.then((_) => _renderPdfPageNow(pageNumber));
@@ -491,13 +497,14 @@ class _AutoPlaybackScreenState extends State<AutoPlaybackScreen>
   }
 
   Future<PdfPageBitmap?> _renderPdfPageNow(int pageNumber) async {
-    final document = _pdfDocument;
-    if (document == null || document.isClosed) return null;
+    final handle = _pdfDocument;
+    if (handle == null || handle.disposed) return null;
+    final document = handle.document;
     if (!mounted) return null;
-    PdfPage? page;
+    PdfImage? image;
+    ui.Image? uiImage;
     try {
-      page = await document.getPage(pageNumber);
-      if (!mounted || page.isClosed) return null;
+      final page = document.pages[pageNumber - 1];
       final aspect = page.height / page.width;
       final logicalWidth =
           MediaQuery.maybeSizeOf(context)?.width ?? 1280.0;
@@ -505,32 +512,39 @@ class _AutoPlaybackScreenState extends State<AutoPlaybackScreen>
       // Tope 1920 px: paneles 4K no compensan (memoria/decodificación)
       // para un visor de kiosk sin zoom.
       final renderWidth = (logicalWidth * dpr).clamp(560.0, 1920.0);
-      final image = await page.render(
-        width: renderWidth,
-        height: renderWidth * aspect,
-        format: PdfPageImageFormat.jpeg,
-        quality: 92,
-        backgroundColor: '#FFFFFF',
+      image = await page.render(
+        fullWidth: renderWidth,
+        fullHeight: renderWidth * aspect,
+        backgroundColor: 0xFFFFFFFF,
       );
       if (image == null) return null;
-      return PdfPageBitmap(bytes: image.bytes, aspect: aspect);
+      if (handle.disposed || !mounted) return null;
+      // Los píxeles crudos BGRA del pdfium no los pinta Image.memory:
+      // se decodifican a imagen y se codifican a PNG para cumplir el
+      // contrato de bytes del visor.
+      uiImage = await image.createImage();
+      final data = await uiImage.toByteData(format: ui.ImageByteFormat.png);
+      if (data == null) return null;
+      return PdfPageBitmap(
+        bytes: data.buffer.asUint8List(
+          data.offsetInBytes,
+          data.lengthInBytes,
+        ),
+        aspect: aspect,
+      );
     } finally {
-      // Una página abierta bloquea la siguiente en el nativo.
-      await page?.close();
+      uiImage?.dispose();
+      image?.dispose();
     }
   }
 
   void _disposePdf() {
-    final document = _pdfDocument;
+    final handle = _pdfDocument;
     _pdfDocument = null;
     _pdfTelevision = false;
     _pdfReady = null;
-    if (document == null || document.isClosed) return;
-    unawaited(
-      document.close().catchError((Object e) {
-        debugPrint('[CAUCE] Cerrando el PDF anterior: $e');
-      }),
-    );
+    if (handle == null) return;
+    unawaited(handle.dispose());
   }
 
   @override
@@ -759,8 +773,9 @@ class _AutoPlaybackScreenState extends State<AutoPlaybackScreen>
   }
 
   /// Medio `url`: WebView in-app a pantalla completa cuando la
-  /// plataforma lo soporta — Android/iOS (webview_flutter) o Windows
-  /// (WebView2/Edge via flutter_inappwebview); en el resto (o cuando
+  /// plataforma lo soporta — Android/iOS (webview_flutter), Windows
+  /// (WebView2/Edge) o Linux (WPE WebKit), estos dos últimos via
+  /// flutter_inappwebview ([DesktopWebView]); en el resto (o cuando
   /// la web ya se abrió en el navegador del sistema) solo se muestra
   /// la dirección.
   Widget _buildAssignedUrl() {
@@ -784,9 +799,10 @@ class _AutoPlaybackScreenState extends State<AutoPlaybackScreen>
       // cerrarlo al cambiar de medio; solo queda la dirección.
       child = _buildAssignedUrlText(url);
     } else if (!kIsWeb &&
-        defaultTargetPlatform == TargetPlatform.windows) {
-      child = WindowsWebView(
-        key: ValueKey('windows-web-view:$url'),
+        (defaultTargetPlatform == TargetPlatform.windows ||
+            defaultTargetPlatform == TargetPlatform.linux)) {
+      child = DesktopWebView(
+        key: ValueKey('desktop-web-view:$url'),
         initialUrl: url,
         onLoadResult: (ok, _) => _completeUrlLoad(url, ok),
       );
@@ -802,14 +818,14 @@ class _AutoPlaybackScreenState extends State<AutoPlaybackScreen>
     return SizedBox.expand(child: child);
   }
 
-  /// Medio `pdf`: render nativo a pantalla completa (pdfx). El D-pad
+  /// Medio `pdf`: render nativo a pantalla completa (pdfrx). El D-pad
   /// del control navega el PageView; sin interacción queda en la página 1.
   Widget _buildAssignedPdf() {
-    final document = _pdfDocument;
-    if (document == null) return _buildLoading();
+    final handle = _pdfDocument;
+    if (handle == null) return _buildLoading();
     return PdfPagesView(
-      key: ValueKey('pdf-pages:${document.id}'),
-      pageCount: document.pagesCount,
+      key: ValueKey('pdf-pages:${handle.document.sourceName}'),
+      pageCount: handle.document.pages.length,
       renderPage: _renderPdfPage,
       television: _pdfTelevision,
       onFirstPageRendered: _onPdfFirstPageRendered,
@@ -950,5 +966,26 @@ class _AutoPlaybackScreenState extends State<AutoPlaybackScreen>
         ],
       ),
     );
+  }
+}
+
+/// Documento PDF de pdfrx con su estado de disposal rastreado en la
+/// app: el handle nace al abrir, se libera UNA sola vez (dispose es
+/// idempotente en pdfrx, pero el flag evita que los renders en vuelo
+/// sobre un documento ya liberado lleguen al pdfium).
+class _PdfDocHandle {
+  _PdfDocHandle(this.document);
+
+  final PdfDocument document;
+  bool disposed = false;
+
+  Future<void> dispose() async {
+    if (disposed) return;
+    disposed = true;
+    try {
+      await document.dispose();
+    } catch (e) {
+      debugPrint('[CAUCE] Liberando el PDF anterior: $e');
+    }
   }
 }

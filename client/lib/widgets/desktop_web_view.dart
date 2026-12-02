@@ -4,7 +4,8 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart' as inapp;
 import '../services/url_load_gate.dart';
 
 /// WebView in-app a pantalla completa para los medios `url` en
-/// Windows: motor WebView2 (Edge/Chromium) vía flutter_inappwebview.
+/// escritorio: WebView2 (Edge/Chromium) en Windows y WPE WebKit en
+/// Linux, ambos vía flutter_inappwebview.
 ///
 /// La experiencia vive DENTRO de la ventana del cliente: al cambiar
 /// de medio el widget se desmonta y la web desaparece con él; el foco
@@ -17,8 +18,8 @@ import '../services/url_load_gate.dart';
 /// - Reporta una sola vez vía [onLoadResult] si la página quedó en
 ///   pantalla (true) o no (false + motivo), vía [UrlLoadGate] — el
 ///   mismo contrato que el [KioskWebView] de Android.
-class WindowsWebView extends StatefulWidget {
-  const WindowsWebView({
+class DesktopWebView extends StatefulWidget {
+  const DesktopWebView({
     super.key,
     required this.initialUrl,
     required this.onLoadResult,
@@ -31,10 +32,10 @@ class WindowsWebView extends StatefulWidget {
   final void Function(bool displayed, String? error) onLoadResult;
 
   @override
-  State<WindowsWebView> createState() => _WindowsWebViewState();
+  State<DesktopWebView> createState() => _DesktopWebViewState();
 }
 
-class _WindowsWebViewState extends State<WindowsWebView> {
+class _DesktopWebViewState extends State<DesktopWebView> {
   late final UrlLoadGate _gate;
 
   @override
@@ -60,7 +61,7 @@ class _WindowsWebViewState extends State<WindowsWebView> {
       child: ColoredBox(
         color: Colors.black,
         child: inapp.InAppWebView(
-          key: ValueKey('windows-web-view:${widget.initialUrl}'),
+          key: ValueKey('desktop-web-view:${widget.initialUrl}'),
           initialUrlRequest: inapp.URLRequest(
             url: inapp.WebUri(widget.initialUrl.toString()),
           ),
