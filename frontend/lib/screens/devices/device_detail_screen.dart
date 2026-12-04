@@ -241,6 +241,9 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
         media: library.media,
         currentMediaId: currentId,
         thumbnails: library.thumbnails,
+        isVrHeadset: _latestFrom(
+          context.read<DevicesController>(),
+        ).isVrHeadset,
         onSelected: (selected, displayMode) {
           Navigator.of(sheetContext).pop();
           _assign(selected, displayMode);
@@ -839,11 +842,17 @@ class _MediaPickerSheet extends StatefulWidget {
     required this.currentMediaId,
     required this.thumbnails,
     required this.onSelected,
+    this.isVrHeadset = false,
   });
 
   final List<Media> media;
   final int? currentMediaId;
   final ThumbnailService thumbnails;
+
+  /// El dispositivo es un visor VR: su navegador es la única
+  /// superficie con WebXR, así que el selector de superficie no aplica
+  /// (el servidor manda el enlace al navegador del visor).
+  final bool isVrHeadset;
 
   /// Medio elegido y superficie de reproduccion para medios `url`
   /// ('webview' | 'external'; null cuando el medio no es enlace).
@@ -951,45 +960,60 @@ class _MediaPickerSheetState extends State<_MediaPickerSheet> {
               ),
             const SizedBox(height: 12),
             if (_selected != null && _selected!.isUrl) ...[
-              const Text(
-                'REPRODUCIR EN',
-                style: TextStyle(
-                  fontFamily: CauceTheme.bodyFont,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: 0.4,
-                  color: CauceColors.peachOnSurfaceVariant,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Row(
-                children: [
-                  _modeChip(
-                    'webview',
-                    'Navegador Sencillo',
-                    Icons.web_outlined,
+              if (widget.isVrHeadset) ...[
+                const SizedBox(height: 12),
+                const Text(
+                  'En visores VR el enlace abre siempre en el navegador '
+                  'del visor: es la única superficie con VR (WebXR).',
+                  style: TextStyle(
+                    fontFamily: CauceTheme.bodyFont,
+                    fontSize: 11,
+                    height: 1.4,
+                    color: CauceColors.peachOnSurfaceVariant,
                   ),
-                  const SizedBox(width: 8),
-                  _modeChip('external', 'Chrome', Icons.open_in_new),
-                ],
-              ),
-              const SizedBox(height: 4),
-              Text(
-                _displayMode == 'external'
-                    ? 'El enlace abre en Chrome a pantalla completa sobre el '
-                          'kiosk (para AR con camara). El dispositivo sigue en '
-                          'linea; cambiar de contenido cierra la web.'
-                    : 'El enlace se muestra en el Navegador Sencillo del '
-                          'cliente. Si la experiencia no corre ahi (p. ej. AR '
-                          'con camara), elige Chrome.',
-                style: const TextStyle(
-                  fontFamily: CauceTheme.bodyFont,
-                  fontSize: 11,
-                  height: 1.4,
-                  color: CauceColors.peachOnSurfaceVariant,
                 ),
-              ),
-              const SizedBox(height: 12),
+                const SizedBox(height: 12),
+              ] else ...[
+                const Text(
+                  'REPRODUCIR EN',
+                  style: TextStyle(
+                    fontFamily: CauceTheme.bodyFont,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 0.4,
+                    color: CauceColors.peachOnSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    _modeChip(
+                      'webview',
+                      'Navegador Sencillo',
+                      Icons.web_outlined,
+                    ),
+                    const SizedBox(width: 8),
+                    _modeChip('external', 'Chrome', Icons.open_in_new),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  _displayMode == 'external'
+                      ? 'El enlace abre en Chrome a pantalla completa sobre el '
+                            'kiosk (para AR con camara). El dispositivo sigue en '
+                            'linea; cambiar de contenido cierra la web.'
+                      : 'El enlace se muestra en el Navegador Sencillo del '
+                            'cliente. Si la experiencia no corre ahi (p. ej. AR '
+                            'con camara), elige Chrome.',
+                  style: const TextStyle(
+                    fontFamily: CauceTheme.bodyFont,
+                    fontSize: 11,
+                    height: 1.4,
+                    color: CauceColors.peachOnSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
             ],
             FilledButton.icon(
               onPressed: _selected == null

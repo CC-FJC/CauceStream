@@ -119,7 +119,7 @@ class AssignmentService:
         # the assignment as played and never raises into the request.
         # delivered: send only, no receipt/execution guarantee.
         delivered = await connection_manager.send_command(
-            device_uid, build_command_message(device_uid, row)
+            device_uid, build_command_message(device_uid, row, device.type)
         )
         read = self._to_read(row)
         return AssignmentSetResult(**read.model_dump(), delivered=delivered)

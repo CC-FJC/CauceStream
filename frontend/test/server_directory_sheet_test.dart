@@ -1,9 +1,10 @@
-// Modal del directorio de servidores (pares Nombre -> IP): la
-// pastilla LanBadge lo abre; la siembra trae 'Local sala' +
-// 'Tailscale'; el header lleva una X de cierre (arriba a la
-// izquierda) y una pastilla de estado EN VIVO; editar/eliminar viven
-// en el menu desplegable de cada fila; eliminar exige PIN verificado
-// contra el backend (login real, token descartado). Sin provider de
+// Modal de rutas de conexion al servidor Cauce (pares Nombre -> URL):
+// la pastilla LanBadge lo abre; la siembra trae 'Local sala' +
+// 'Tailscale'; el header lleva una X de cierre (arriba a la izquierda)
+// con el titulo debajo, y la pastilla de estado EN VIVO vive al pie,
+// centrada encima del boton de alta; editar/eliminar viven en el menu
+// desplegable de cada fila; eliminar exige PIN verificado contra el
+// backend (login real, token descartado). Sin provider de
 // ServerDirectory la pastilla queda informativa. Nunca pumpAndSettle:
 // el punto del badge late en un loop infinito; los pumps son con
 // duraciones explicitas.
@@ -136,12 +137,12 @@ void main() {
   });
 
   testWidgets('la pastilla abre el modal con las dos rutas sembradas'
-      ' y pastilla de estado en el header', (tester) async {
+      ' y pastilla de estado al pie', (tester) async {
     final directory = await _directory();
 
     await _openSheet(tester, _host(directory));
 
-    expect(find.text('SERVIDORES DE CAUCE'), findsOneWidget);
+    expect(find.text('RUTAS DE CONEXIÓN'), findsOneWidget);
     expect(find.byTooltip('Cerrar'), findsOneWidget);
     // Pastilla en vivo del header (sin ConnectivityController en el
     // harness: estado neutro, pero presente). El badge detras del
@@ -159,13 +160,13 @@ void main() {
     final directory = await _directory();
 
     await _openSheet(tester, _host(directory));
-    expect(find.text('SERVIDORES DE CAUCE'), findsOneWidget);
+    expect(find.text('RUTAS DE CONEXIÓN'), findsOneWidget);
 
     await tester.tap(find.byTooltip('Cerrar'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(find.text('SERVIDORES DE CAUCE'), findsNothing);
+    expect(find.text('RUTAS DE CONEXIÓN'), findsNothing);
   });
 
   testWidgets('alta de un servidor desde el modal: normaliza y persiste',
@@ -173,7 +174,7 @@ void main() {
     final directory = await _directory();
 
     await _openSheet(tester, _host(directory));
-    await tester.tap(find.text('Añadir servidor'));
+    await tester.tap(find.text('Añadir ruta'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
@@ -185,11 +186,11 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
 
     // De vuelta en la lista, con la URL ya normalizada.
-    expect(find.text('SERVIDORES DE CAUCE'), findsOneWidget);
+    expect(find.text('RUTAS DE CONEXIÓN'), findsOneWidget);
     expect(find.text('Respaldo'), findsOneWidget);
     expect(find.text('http://10.0.0.9:8000'), findsOneWidget);
     expect(
-      find.text('Servidor Respaldo agregado.'),
+      find.text('Ruta Respaldo agregada.'),
       findsOneWidget,
     );
     expect(directory.endpoints, hasLength(3));
@@ -201,7 +202,7 @@ void main() {
     final directory = await _directory();
 
     await _openSheet(tester, _host(directory));
-    await tester.tap(find.text('Añadir servidor'));
+    await tester.tap(find.text('Añadir ruta'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
@@ -239,7 +240,7 @@ void main() {
     await _openSheet(tester, _host(directory));
     await _chooseMenuOption(tester, 0, 'Editar');
 
-    expect(find.text('EDITAR SERVIDOR'), findsOneWidget);
+    expect(find.text('EDITAR RUTA'), findsOneWidget);
     expect(find.text('Local sala'), findsOneWidget);
   });
 
@@ -252,7 +253,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
 
     expect(
-      find.text('Activa otro servidor antes de eliminar este.'),
+      find.text('Activa otra ruta antes de eliminar esta.'),
       findsOneWidget,
     );
     expect(directory.endpoints, hasLength(2));
@@ -275,7 +276,7 @@ void main() {
     await _chooseMenuOption(tester, 1, 'Eliminar');
 
     // Dialogo de confirmacion con PIN.
-    expect(find.text('ELIMINAR SERVIDOR'), findsOneWidget);
+    expect(find.text('ELIMINAR RUTA'), findsOneWidget);
     final fields = find.byType(TextField);
     await tester.enterText(fields.at(0), 'mediador@ucaldas.edu.co');
     await tester.enterText(fields.at(1), '0000');
@@ -283,11 +284,11 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
 
-    expect(find.text('ELIMINAR SERVIDOR'), findsNothing);
+    expect(find.text('ELIMINAR RUTA'), findsNothing);
     expect(directory.endpoints, hasLength(1));
     expect(directory.endpoints.single.name, 'Local sala');
     expect(
-      find.text('Servidor Tailscale eliminado.'),
+      find.text('Ruta Tailscale eliminada.'),
       findsOneWidget,
     );
     await _drainSnackbar(tester);
@@ -312,14 +313,14 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
 
     // El dialogo sigue abierto con el error y el par sigue en pie.
-    expect(find.text('ELIMINAR SERVIDOR'), findsOneWidget);
+    expect(find.text('ELIMINAR RUTA'), findsOneWidget);
     expect(find.text('Correo o PIN incorrectos.'), findsOneWidget);
     expect(directory.endpoints, hasLength(2));
 
     await tester.tap(find.text('Cancelar'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('ELIMINAR SERVIDOR'), findsNothing);
+    expect(find.text('ELIMINAR RUTA'), findsNothing);
     expect(directory.endpoints, hasLength(2));
   });
 
@@ -350,6 +351,6 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(find.text('SERVIDORES DE CAUCE'), findsNothing);
+    expect(find.text('RUTAS DE CONEXIÓN'), findsNothing);
   });
 }

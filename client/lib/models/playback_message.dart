@@ -124,20 +124,34 @@ class AssignmentMedia {
   }
 }
 
-/// Superficie de reproducción de un medio `url`, elegida por
-/// asignación en la administración (nunca por medio): 'webview'
-/// reproduce dentro del cliente; 'external' abre la web en una pestaña
-/// fullscreen de Chrome por encima del kiosk (webAR con cámara que el
-/// WebView in-app no captura en algunos dispositivos). El flip de modo
-/// reasigna con revisión nueva y el cliente conmuta de superficie.
+/// Superficie de reproducción de un medio `url`, decidida por el
+/// servidor al enviar la asignación (contrato `display_mode`):
+/// 'webview' reproduce dentro del cliente; 'external' abre la web en
+/// una pestaña fullscreen de Chrome por encima del kiosk (webAR con
+/// cámara que el WebView in-app no captura en algunos dispositivos);
+/// 'browser' abre la web en el navegador predeterminado del
+/// dispositivo (única superficie con WebXR: visores VR, donde WebView
+/// in-app y Custom Tabs no la implementan). El flip de modo reasigna
+/// con revisión nueva y el cliente conmuta de superficie.
 enum UrlDisplayMode {
   webview,
-  external;
+  external,
+  browser;
 
   /// Tolerante al cliente desactualizado: desconocido/ausente →
-  /// 'webview' (el default del servidor desde siempre).
-  static UrlDisplayMode fromWire(String? value) =>
-      value == 'external' ? UrlDisplayMode.external : UrlDisplayMode.webview;
+  /// 'webview' (el default del servidor desde siempre). Un cliente
+  /// viejo ante 'browser' cae al WebView in-app (comportamiento
+  /// anterior), sin romperse.
+  static UrlDisplayMode fromWire(String? value) {
+    switch (value) {
+      case 'external':
+        return UrlDisplayMode.external;
+      case 'browser':
+        return UrlDisplayMode.browser;
+      default:
+        return UrlDisplayMode.webview;
+    }
+  }
 }
 
 /// La asignación vigente (`assignment` en sync/command).

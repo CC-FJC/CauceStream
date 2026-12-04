@@ -11,6 +11,13 @@ SyncStatus = Literal["synchronized", "pending"]
 # an external fullscreen browser tab (device-side Custom Tabs/Chrome).
 DisplayMode = Literal["webview", "external"]
 
+# display_mode ON THE WIRE (playback.sync / playback.command): adds
+# 'browser' — the device's default browser, derived by the server for
+# VR headset devices (the only surface with WebXR; in-app WebView and
+# Custom Tabs lack it). Never stored: the assignment keeps the
+# operator's webview/external choice.
+WireDisplayMode = Literal["webview", "external", "browser"]
+
 
 class AssignmentCreate(BaseModel):
     """Payload for PUT /api/devices/{device_uid}/assignment."""

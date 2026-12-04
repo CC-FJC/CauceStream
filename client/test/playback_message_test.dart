@@ -235,6 +235,51 @@ void main() {
     });
   });
 
+  group('UrlDisplayMode (superficie del medio url)', () {
+    PlaybackServerMessage? syncWithDisplayMode(String? mode) {
+      final assignment = assignmentJson(
+        media: {
+          'name': 'Experiencia VR',
+          'media_type': 'url',
+          'mime_type': null,
+          'file_size': null,
+          'file_url': null,
+          'external_url': 'https://example.com/vr',
+        },
+      );
+      if (mode != null) assignment['display_mode'] = mode;
+      return PlaybackServerMessage.fromJsonString(
+        jsonEncode(messageJson(type: 'playback.sync', assignment: assignment)),
+      );
+    }
+
+    test("'external' y 'browser' se parsean; lo desconocido cae a webview",
+        () {
+      expect(
+        syncWithDisplayMode('external')?.assignment?.displayMode,
+        UrlDisplayMode.external,
+      );
+      expect(
+        syncWithDisplayMode('browser')?.assignment?.displayMode,
+        UrlDisplayMode.browser,
+      );
+      expect(
+        syncWithDisplayMode('webview')?.assignment?.displayMode,
+        UrlDisplayMode.webview,
+      );
+      // Cliente desactualizado ante un valor que no conoce (o ausente):
+      // webview, sin romperse.
+      expect(
+        syncWithDisplayMode(null)?.assignment?.displayMode,
+        UrlDisplayMode.webview,
+      );
+      expect(
+        syncWithDisplayMode('holograma')?.assignment?.displayMode,
+        UrlDisplayMode.webview,
+      );
+    });
+  });
+
   group('Encoders cliente → servidor', () {
     test('playback.ack con assignment_id y revision', () {
       final decoded =

@@ -111,12 +111,18 @@ class _AutoPlaybackScreenState extends State<AutoPlaybackScreen>
   Future<void> _pdfMutex = Future<void>.value();
   String? _assignedMediaName;
 
-  /// Medio `url` que ya está abierto en un Custom Tab fullscreen (webAR
-  /// con cámara por Chrome externo): la pantalla muestra solo la
+  /// Medio `url` que ya está abierto en una superficie externa encima
+  /// del kiosk (Custom Tab, o navegador del dispositivo cuando la
+  /// asignación pidió 'browser'): la pantalla muestra solo la
   /// dirección con el botón "Volver a la WEB", nunca monta el WebView
   /// in-app para el mismo URL. Si el mediador cierra la ventana con
   /// la X, la asignación sigue vigente y la tarjeta queda en pantalla.
   bool _assignedUrlExternal = false;
+
+  /// La superficie externa abierta es el navegador DEL dispositivo
+  /// (asignación 'browser', p. ej. visores VR) y no un Custom Tab:
+  /// la reapertura del botón va por url_launcher, no por Custom Tabs.
+  bool _assignedUrlBrowser = false;
 
   /// La web externa se cerró por orden del servidor pero el cierre
   /// pudo ser ignorado por un Chrome congelado en espera: un solo
@@ -212,6 +218,7 @@ class _AutoPlaybackScreenState extends State<AutoPlaybackScreen>
   Future<void> _closeExternalUrlIfOpen() async {
     if (!_assignedUrlExternal) return;
     _assignedUrlExternal = false;
+    _assignedUrlBrowser = false;
     // El cierre puede ser ignorado por un Chrome congelado (el
     // freezer suspende su proceso en espera): se reintenta al volver a
     // resumed, cuando el sistema ya lo descongeló.
@@ -272,6 +279,29 @@ class _AutoPlaybackScreenState extends State<AutoPlaybackScreen>
       return true;
     } catch (e) {
       debugPrint('[CAUCE] No se pudo abrir el Custom Tab fullscreen: $e');
+      return false;
+    }
+  }
+
+  /// Abre (o reabre) la web en el navegador predeterminado del
+  /// dispositivo (asignación 'browser'): la única superficie con
+  /// WebXR (visores VR — WebView in-app y Custom Tabs no la
+  /// implementan). Como el Custom Tab, levanta el keep-alive para que
+  /// el cliente siga latiendo bajo la app externa; a diferencia de
+  /// aquel, el navegador completo no tiene cierre por API
+  /// (closeCustomTabs es un no-op para él): cambiar de medio trae el
+  /// kiosk al frente y la web queda viva en el navegador.
+  Future<bool> _openSystemBrowserUrl(Uri url) async {
+    try {
+      await _deviceChannel.invokeMethod('startKeepAlive');
+    } catch (e) {
+      // Plataformas sin canal nativo (escritorio): la apertura sigue.
+      debugPrint('[CAUCE] No se pudo levantar el keep-alive: $e');
+    }
+    try {
+      return await launchUrl(url, mode: LaunchMode.externalApplication);
+    } catch (e) {
+      debugPrint('[CAUCE] No se pudo abrir el navegador del sistema: $e');
       return false;
     }
   }
@@ -357,6 +387,31 @@ class _AutoPlaybackScreenState extends State<AutoPlaybackScreen>
     // pestaña nueva que queda por encima de este reorden, que es
     // exactamente lo que debe verse.)
     unawaited(_assertKioskSurface());
+    // Asignado como 'browser': la web abre en el navegador
+    // predeterminado del dispositivo — la única superficie con WebXR
+    // (visores VR: WebView in-app y Custom Tabs no la implementan).
+    // Como el Custom Tab, levanta keep-alive para latir bajo la app
+    // externa; a diferencia de aquel, no hay cierre por API: el
+    // cambio de medio trae el kiosk al frente y la web queda viva.
+    if (displayMode == UrlDisplayMode.browser) {
+      final opened = await _openSystemBrowserUrl(url);
+      if (_disposed || gen != _displayGen) return false;
+      if (!opened) return false;
+      _failPendingUrlLoads();
+      setState(() {
+        _mode = _DisplayMode.assignedUrl;
+        _assignedUrl = url;
+        _assignedMediaName = media.name;
+        _assignedUrlExternal = true;
+        _assignedUrlBrowser = true;
+        _initialized = false;
+      });
+      debugPrint(
+        '[CAUCE] Medio url abierto en el navegador del dispositivo: $url',
+      );
+      return true;
+    }
+
     // Asignado como 'external': la web (p. ej. webAR con cámara que
     // el WebView in-app no captura en este dispositivo) abre en una
     // pestaña fullscreen de Chrome por encima del kiosk. El cliente
@@ -789,8 +844,9 @@ class _AutoPlaybackScreenState extends State<AutoPlaybackScreen>
         child: customBuilder(url, (ok, _) => _completeUrlLoad(url, ok)),
       );
     } else if (_assignedUrlExternal) {
-      // El medio es 'external': la web corre en el Custom Tab encima
-      // del kiosk, o el mediador la cerró con la X y la tarjeta le
+      // La web corre en la superficie externa encima del kiosk
+      // (Custom Tab, o navegador del dispositivo si la asignación
+      // pidió 'browser'), o el mediador la cerró y la tarjeta le
       // deja reabrirla. Nunca se monta el WebView in-app (la
       // asignación decidió que este URL no va ahí).
       child = _buildExternalUrlCard(url);
@@ -931,11 +987,14 @@ class _AutoPlaybackScreenState extends State<AutoPlaybackScreen>
     );
   }
 
-  /// El mediador pulsó "Volver a la WEB": relanza el Custom Tab (la
-  /// web vuelve a cubrir el kiosk). La asignación vigente no cambia:
+  /// El mediador pulsó "Volver a la WEB": relanza la web en la
+  /// superficie externa que pidió la asignación (Custom Tab o
+  /// navegador del dispositivo). La asignación vigente no cambia:
   /// reabrir no es reasignar, así que no hay órdenes al servidor.
   Future<void> _reopenExternalUrl(Uri url) async {
-    final opened = await _openExternalUrl(url);
+    final opened = _assignedUrlBrowser
+        ? await _openSystemBrowserUrl(url)
+        : await _openExternalUrl(url);
     debugPrint('[CAUCE] Web externa ${opened ? 'reabierta' : 'no reabierta'} '
         'tras la X: $url');
   }

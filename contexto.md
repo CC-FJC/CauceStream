@@ -400,6 +400,20 @@ Implicaciones:
   experiencias webAR deben abrirse en el navegador del sistema
   (apertura externa del mismo tipo por medio/configuración).
 
+### Superficie de webs inmersivas en visores VR (decisión aplicada)
+
+El caso webAR se generaliza a la realidad virtual: el WebView in-app
+(Android) y las Custom Tabs no implementan WebXR, de modo que para los
+dispositivos registrados como visor VR (tipos `visor_vr` / `vr`) el
+servidor envía los medios `url` con `display_mode: 'browser'` en el
+wire: la web abre en el navegador predeterminado del visor, única
+superficie con WebXR. La elección `webview`/`external` del operador
+persiste intacta en la asignación (el override solo vive en el mensaje
+`playback.sync` / `playback.command`). El cliente levanta su keep-alive
+bajo el navegador y ofrece la tarjeta "Volver a la WEB"; el navegador
+completo no tiene cierre por API, así que cambiar de contenido trae el
+kiosk al frente y la web queda viva en el navegador.
+
 ## 20. Regla para futuras decisiones
 
 Cuando se agregue una nueva funcionalidad al backend, evaluar primero:

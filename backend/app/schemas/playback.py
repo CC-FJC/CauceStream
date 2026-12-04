@@ -11,7 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from app.schemas.assignment import DisplayMode, SyncStatus
+from app.schemas.assignment import SyncStatus, WireDisplayMode
 from app.schemas.media import MediaType
 
 PROTOCOL_VERSION = 1
@@ -38,11 +38,13 @@ class PlaybackAssignment(BaseModel):
     media_id: int
     revision: int = Field(ge=1)
     sync_status: SyncStatus
-    # Reproduction surface for `url` media, chosen per assignment:
-    # 'webview' (in-app) or 'external' (device-side fullscreen browser
-    # tab: Custom Tabs/Chrome). Clients that do not know the field
-    # ignore it and keep playing in-app ('webview' default).
-    display_mode: DisplayMode
+    # Reproduction surface for `url` media ON THE WIRE: 'webview'
+    # (in-app), 'external' (device-side fullscreen Custom Tabs/Chrome)
+    # or 'browser' (device's default browser, the only surface with
+    # WebXR — the server derives it for VR headset devices). Clients
+    # that do not know the field treat unknown as 'webview' and keep
+    # playing in-app.
+    display_mode: WireDisplayMode
     media: PlaybackMedia
 
 

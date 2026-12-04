@@ -558,7 +558,7 @@ async def device_playback_socket(websocket: WebSocket, device_uid: str) -> None:
         )
         await websocket.close(code=WSC_INTERNAL_ERROR, reason="Internal server error")
         return
-    sync_message = build_sync_message(device_uid, row)
+    sync_message = build_sync_message(device_uid, row, device.type)
 
     # A DELETE racing with this handshake is caught here: the manager
     # refuses revoked uids (closing the socket with the policy code)

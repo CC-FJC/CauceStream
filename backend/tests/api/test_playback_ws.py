@@ -327,11 +327,112 @@ async def test_sync_contains_persisted_assignment(
     assert assignment["media_id"] == media_id
     assert assignment["revision"] == 1
     assert assignment["sync_status"] == "pending"
+    assert assignment["display_mode"] == "webview"
     assert assignment["media"]["name"] == "Loop sala"
     assert assignment["media"]["media_type"] == "url"
     assert assignment["media"]["external_url"] == "https://example.com/x"
     # No invented URLs for url media: the file endpoint is not offered.
     assert assignment["media"]["file_url"] is None
+
+    await close_socket(ws, task)
+
+
+async def test_vr_device_url_media_is_sent_as_browser_display_mode(
+    client, admin, db_session, monkeypatch, ws_sessionmaker
+):
+    """Visores VR: su navegador predeterminado es la única superficie
+    con WebXR (WebView in-app y Custom Tabs carecen de ella), así que
+    el servidor envía display_mode 'browser' para medios url sin tocar
+    la elección del operador guardada en la asignación."""
+    token = await login(client, ADMIN_EMAIL, ADMIN_PASSWORD)
+    response = await client.post(
+        "/api/devices",
+        json={
+            "device_uid": UID,
+            "name": f"Visor {UID}",
+            "type": "visor_vr",
+            "ip_address": "10.15.1.151",
+            "port": 8001,
+        },
+        headers=bearer(token),
+    )
+    assert response.status_code == 201, response.text
+    media_id = await create_media(db_session)
+    assigned = await client.put(
+        f"/api/devices/{UID}/assignment",
+        json={"media_id": media_id, "display_mode": "external"},
+        headers=bearer(token),
+    )
+    assert assigned.status_code == 200
+
+    # Sync inicial: 'browser' en el wire pese a lo persistido.
+    ws, task = await open_socket(monkeypatch, ws_sessionmaker)
+    messages = await ws.wait_for(1)
+    assert messages[0]["type"] == "playback.sync"
+    assert messages[0]["assignment"]["display_mode"] == "browser"
+
+    # Comando en vivo: mismo override.
+    second = await create_media(db_session, name="VR sala")
+    await client.put(
+        f"/api/devices/{UID}/assignment",
+        json={"media_id": second},
+        headers=bearer(token),
+    )
+    messages = await ws.wait_for(2)
+    assert messages[1]["type"] == "playback.command"
+    assert messages[1]["assignment"]["display_mode"] == "browser"
+
+    await close_socket(ws, task)
+
+    # Lo PERSISTIDO conserva la elección del operador ('external' y el
+    # default 'webview'); el override solo vive en el wire.
+    listing = await client.get("/api/assignments", headers=bearer(token))
+    stored = sorted(
+        (a for a in listing.json() if a["device_uid"] == UID),
+        key=lambda a: a["revision"],
+    )
+    assert [a["display_mode"] for a in stored] == ["external", "webview"]
+
+
+async def test_vr_device_override_only_applies_to_url_media(
+    client, admin, db_session, monkeypatch, ws_sessionmaker
+):
+    """El override a 'browser' solo toca medios `url`: un image del
+    visor conserva el display_mode persistido (que ni siquiera aplica
+    fuera de los enlaces)."""
+    token = await login(client, ADMIN_EMAIL, ADMIN_PASSWORD)
+    response = await client.post(
+        "/api/devices",
+        json={
+            "device_uid": UID,
+            "name": f"Visor {UID}",
+            "type": "vr",
+            "ip_address": "10.15.1.151",
+            "port": 8001,
+        },
+        headers=bearer(token),
+    )
+    assert response.status_code == 201, response.text
+    media = Media(
+        name="portada.png",
+        media_type="image",
+        mime_type="image/png",
+        file_size=10,
+        storage_key="images/x.png",
+    )
+    db_session.add(media)
+    await db_session.commit()
+
+    ws, task = await open_socket(monkeypatch, ws_sessionmaker)
+    await ws.wait_for(1)  # initial sync (sin asignación)
+    await client.put(
+        f"/api/devices/{UID}/assignment",
+        json={"media_id": media.id},
+        headers=bearer(token),
+    )
+    messages = await ws.wait_for(2)
+    assert messages[1]["assignment"]["media"]["media_type"] == "image"
+    assert messages[1]["assignment"]["display_mode"] == "webview"
 
     await close_socket(ws, task)
 

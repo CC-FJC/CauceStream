@@ -202,6 +202,17 @@ class Device {
 
   String get typeLabel => typeLabelOf(type);
 
+  /// Visor VR (tipos canonicos del formulario de registro): su
+  /// navegador predeterminado es la unica superficie con WebXR, asi
+  /// que el servidor manda sus medios `url` al navegador del visor
+  /// (display_mode 'browser' en el wire) y el selector de superficie
+  /// de la asignacion no aplica. Conjunto EXACTO, nunca por
+  /// substring ('supervisor' contiene 'visor').
+  bool get isVrHeadset {
+    final t = type.trim().toLowerCase();
+    return t == 'visor_vr' || t == 'vr';
+  }
+
   /// Tiempo transcurrido desde el ultimo heartbeat, en formato corto.
   /// null cuando el dispositivo nunca se ha comunicado.
   String? get relativeLastSeen {

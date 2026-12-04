@@ -8,6 +8,8 @@ import 'package:cauce_stream/models/playback_message.dart';
 import 'package:cauce_stream/screens/auto_playback_screen.dart';
 import 'package:cauce_stream/services/playback_socket_service.dart';
 import 'package:cauce_stream/widgets/kiosk_web_view.dart';
+import 'package:url_launcher_platform_interface/link.dart' show LinkDelegate;
+import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
 
 /// Canales de plataforma del flujo de URL externa: el nativo
 /// `cauce_stream/device` (keep-alive) y el del plugin Custom Tabs. En
@@ -91,6 +93,37 @@ void _clearChannelMocks() {
   messenger.setMockMethodCallHandler(_tabsChannel, null);
 }
 
+/// Lanzador simulado del navegador del sistema (url_launcher): registra
+/// las URLs abiertas con LaunchMode.externalApplication.
+class _MockLauncher extends UrlLauncherPlatform {
+  final List<String> launchedUrls = [];
+  bool launchResult = true;
+
+  @override
+  Future<bool> launchUrl(String url, LaunchOptions options) async {
+    launchedUrls.add(url);
+    return launchResult;
+  }
+
+  @override
+  Future<bool> canLaunch(String url) async => true;
+
+  @override
+  Future<void> closeWebView() async {}
+
+  @override
+  LinkDelegate? get linkDelegate => null;
+}
+
+/// Instala el lanzador simulado y lo desmonta al terminar.
+_MockLauncher _mockLauncher() {
+  final original = UrlLauncherPlatform.instance;
+  final launcher = _MockLauncher();
+  UrlLauncherPlatform.instance = launcher;
+  addTearDown(() => UrlLauncherPlatform.instance = original);
+  return launcher;
+}
+
 AssignmentMedia _mediaUrl(String name) => AssignmentMedia(
       name: name,
       mediaType: PlaybackMediaType.url,
@@ -99,6 +132,7 @@ AssignmentMedia _mediaUrl(String name) => AssignmentMedia(
     );
 
 Uri _arUrl() => Uri.parse('https://flow.example.com/ar');
+Uri _vrUrl() => Uri.parse('https://vr.example.com/room');
 
 Future<PlaybackApplier> _pumpScreen(WidgetTester tester) async {
   await tester.pumpWidget(
@@ -238,6 +272,104 @@ void main() {
       expect(calls.startKeepAlive, 1);
       // Sin tarjeta de medio externo: no se asignó nada.
       expect(find.text('Volver a la WEB'), findsNothing);
+    });
+  });
+
+  group('URL en el navegador del dispositivo (modo browser, visores VR)', () {
+    testWidgets('showUrl browser abre el navegador del sistema con '
+        'keep-alive y deja la tarjeta con botón (sin Custom Tab ni '
+        'WebView in-app)', (tester) async {
+      final calls = _mockChannels();
+      final launcher = _mockLauncher();
+      final applier = await _pumpScreen(tester);
+
+      final ok = await applier.showUrl(
+        _vrUrl(),
+        _mediaUrl('vrflow'),
+        UrlDisplayMode.browser,
+      );
+      await tester.pump();
+
+      expect(ok, isTrue);
+      expect(calls.startKeepAlive, 1,
+          reason: 'El cliente debe seguir latiendo bajo el navegador.');
+      expect(launcher.launchedUrls, [_vrUrl().toString()]);
+      expect(calls.launchedUrls, isEmpty,
+          reason: 'Custom Tabs no tiene WebXR: jamás en el modo browser.');
+
+      // El kiosk queda en la tarjeta con todo a la vista: nunca WebView.
+      expect(find.text('vrflow'), findsOneWidget);
+      expect(find.text(_vrUrl().toString()), findsOneWidget);
+      expect(find.text('Volver a la WEB'), findsOneWidget);
+      expect(find.byType(KioskWebView), findsNothing);
+    });
+
+    testWidgets('"Volver a la WEB" reabre por url_launcher y vuelve a '
+        'levantar el keep-alive', (tester) async {
+      final calls = _mockChannels();
+      final launcher = _mockLauncher();
+      final applier = await _pumpScreen(tester);
+
+      await applier.showUrl(
+        _vrUrl(),
+        _mediaUrl('vrflow'),
+        UrlDisplayMode.browser,
+      );
+      await tester.pump();
+      expect(calls.startKeepAlive, 1);
+
+      await tester.tap(find.text('Volver a la WEB'));
+      await tester.pump();
+
+      expect(calls.startKeepAlive, 2);
+      expect(launcher.launchedUrls,
+          [_vrUrl().toString(), _vrUrl().toString()]);
+      expect(calls.launchedUrls, isEmpty,
+          reason: 'La reapertura va al navegador, nunca al Custom Tab.');
+      // La asignación no cambia: la tarjeta sigue en pantalla.
+      expect(find.text('Volver a la WEB'), findsOneWidget);
+    });
+
+    testWidgets('cambiar de medio (showDefault) apaga el keep-alive y '
+        'retira la tarjeta', (tester) async {
+      final calls = _mockChannels();
+      _mockLauncher();
+      final applier = await _pumpScreen(tester);
+
+      await applier.showUrl(
+        _vrUrl(),
+        _mediaUrl('vrflow'),
+        UrlDisplayMode.browser,
+      );
+      await tester.pump();
+
+      expect(await applier.showDefault(), isTrue);
+      await tester.pump();
+
+      expect(calls.stopKeepAlive, 1);
+      expect(find.text('Volver a la WEB'), findsNothing);
+      expect(find.byType(KioskWebView), findsNothing);
+    });
+
+    testWidgets('si el navegador no puede abrirse, showUrl browser '
+        'devuelve false sin romper el kiosk', (tester) async {
+      final calls = _mockChannels();
+      final launcher = _mockLauncher()..launchResult = false;
+      final applier = await _pumpScreen(tester);
+
+      final ok = await applier.showUrl(
+        _vrUrl(),
+        _mediaUrl('vrflow'),
+        UrlDisplayMode.browser,
+      );
+      await tester.pump();
+
+      expect(ok, isFalse);
+      // El intent existió una vez (el mock lo registra y devuelve
+      // false) y no quedó tarjeta de medio externo.
+      expect(launcher.launchedUrls, [_vrUrl().toString()]);
+      expect(find.text('Volver a la WEB'), findsNothing);
+      expect(calls.startKeepAlive, 1);
     });
   });
 }
