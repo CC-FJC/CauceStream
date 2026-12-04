@@ -9,10 +9,10 @@ from app.core.exceptions import (
     ConflictError,
     NotFoundError,
 )
-from app.core.security import hash_password
+from app.core.security import hash_password, verify_password
 from app.models import User
 from app.repositories import RoleRepository, UserRepository
-from app.schemas.user import UserCreate, UserUpdate
+from app.schemas.user import OwnPasswordUpdate, UserCreate, UserUpdate
 
 # Mutating a user requires the management permission of the TARGET role.
 # This keeps authorization permission-based: no role-name comparisons.
@@ -89,6 +89,20 @@ class UserService:
             await self.session.rollback()
             raise ConflictError("Email is already registered") from exc
         return await self._require_user(user_id)
+
+    async def change_own_password(
+        self, actor: User, payload: OwnPasswordUpdate
+    ) -> User:
+        """Self-service PIN change: any authenticated user may replace
+        their own PIN after confirming the current one. No management
+        permission is involved (the current PIN is the proof)."""
+        if not await verify_password(payload.current_password, actor.password_hash):
+            raise BadRequestError("Current PIN is incorrect")
+        if payload.new_password == payload.current_password:
+            raise BadRequestError("New PIN must be different from the current one")
+        actor.password_hash = await hash_password(payload.new_password)
+        await self.session.commit()
+        return await self._require_user(actor.id)
 
     async def set_active(self, actor: User, user_id: int, *, active: bool) -> User:
         """Activate or deactivate a user logically (is_active)."""

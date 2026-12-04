@@ -19,6 +19,7 @@ import 'screens/devices/device_detail_screen.dart';
 import 'screens/devices/device_register_screen.dart';
 import 'screens/profile/profile_screen.dart';
 import 'screens/users/roles_screen.dart';
+import 'screens/users/user_register_screen.dart';
 import 'session/session_controller.dart';
 
 /// Rutas nombradas de la aplicacion.
@@ -31,6 +32,7 @@ abstract final class Routes {
   static const mediaDetail = '/media/detail';
   static const mediaRegister = '/media/new';
   static const roles = '/users/roles';
+  static const userRegister = '/users/new';
 }
 
 /// Puerta de entrada: decide entre login y el area autenticada
@@ -100,6 +102,8 @@ class _SessionGateState extends State<SessionGate> {
         return _fade(const MediaRegisterScreen());
       case Routes.roles:
         return _fade(const RolesScreen());
+      case Routes.userRegister:
+        return _fade(const UserRegisterScreen());
       default:
         return _fade(const MainShell());
     }

@@ -172,4 +172,122 @@ void main() {
 
     session.dispose();
   });
+
+  // --- Cambio del PIN propio (autoservicio PATCH /me/password) ---
+
+  final _mediatorJson = {..._userJson,
+    'name': 'Mediador de Sala',
+    'email': 'mediador@cauce.edu',
+    'role': {'id': 2, 'name': 'MEDIADOR'},
+  };
+
+  http.Client _pinMock({
+    required bool accept,
+    List<String>? requests,
+  }) =>
+      MockClient((request) async {
+        if (request.url.path == '/api/auth/login') {
+          return http.Response(
+            jsonEncode({'access_token': _tokenFor(7), 'token_type': 'bearer'}),
+            200,
+          );
+        }
+        if (request.url.path == '/api/users/7') {
+          return http.Response(jsonEncode(_mediatorJson), 200);
+        }
+        if (request.url.path == '/api/users/me/password') {
+          requests?.add(
+            '${request.method} ${request.url.path} ${request.body}',
+          );
+          return accept
+              ? http.Response(jsonEncode(_mediatorJson), 200)
+              : http.Response(
+                  jsonEncode({
+                    'code': 'bad_request',
+                    'detail': 'Current PIN is incorrect',
+                  }),
+                  400,
+                );
+        }
+        return http.Response('not found', 404);
+      });
+
+  Future<SessionController> _sessionWith(http.Client mock) async {
+    final apiClient = ApiClient(
+      baseUrl: 'http://10.15.1.150:8000/api',
+      client: mock,
+    );
+    final session = SessionController(
+      storage: _FakeStorage(),
+      authService: AuthService(client: apiClient),
+      userService: UserService(client: apiClient),
+      apiClient: apiClient,
+    );
+    final ok = await session.login(email: 'mediador@cauce.edu', pin: '1234');
+    expect(ok, isTrue, reason: 'la sesion simulada debe quedar activa');
+    return session;
+  }
+
+  testWidgets('mediador cambia su propio PIN desde el perfil', (tester) async {
+    final requests = <String>[];
+    final session = await _sessionWith(_pinMock(accept: true, requests: requests));
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: session,
+        child: const MaterialApp(home: ProfileScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // El mediador ya no ve el bloqueo: la opcion abre el dialogo.
+    await tester.ensureVisible(find.text('Actualizar PIN de Seguridad'));
+    await tester.tap(find.text('Actualizar PIN de Seguridad'));
+    await tester.pumpAndSettle();
+    expect(find.text('Solo un administrador'), findsNothing);
+    expect(find.text('PIN actual'), findsOneWidget);
+    expect(find.text('Nuevo PIN'), findsOneWidget);
+
+    await tester.enterText(find.widgetWithText(TextField, 'PIN actual'), '5678');
+    await tester.enterText(find.widgetWithText(TextField, 'Nuevo PIN'), '9999');
+    await tester.tap(find.text('Guardar'));
+    await tester.pumpAndSettle();
+
+    // El contrato del autoservicio salio con el PIN actual verificado.
+    expect(requests, hasLength(1));
+    expect(requests.single, contains('me/password'));
+    expect(requests.single, contains('current_password'));
+    expect(requests.single, contains('new_password'));
+    expect(find.text('PIN actualizado correctamente.'), findsOneWidget);
+
+    session.dispose();
+  });
+
+  testWidgets('el dialogo de PIN permanece abierto si el servidor rechaza',
+      (tester) async {
+    final session = await _sessionWith(_pinMock(accept: false));
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: session,
+        child: const MaterialApp(home: ProfileScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Actualizar PIN de Seguridad'));
+    await tester.tap(find.text('Actualizar PIN de Seguridad'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.widgetWithText(TextField, 'PIN actual'), '0000');
+    await tester.enterText(find.widgetWithText(TextField, 'Nuevo PIN'), '9999');
+    await tester.tap(find.text('Guardar'));
+    await tester.pumpAndSettle();
+
+    // El mensaje del backend queda visible dentro del dialogo abierto.
+    expect(find.text('Current PIN is incorrect'), findsOneWidget);
+    expect(find.text('Guardar'), findsOneWidget);
+
+    session.dispose();
+  });
 }

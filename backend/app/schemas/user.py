@@ -29,6 +29,13 @@ class UserUpdate(BaseModel):
     role: RoleName | None = None
 
 
+class OwnPasswordUpdate(BaseModel):
+    """Payload for PATCH /api/users/me/password (self-service PIN)."""
+
+    current_password: Pin
+    new_password: Pin
+
+
 class RoleBrief(BaseModel):
     """Role reference embedded in user responses."""
 

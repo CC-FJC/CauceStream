@@ -6,6 +6,7 @@
 /// - GET  /api/users/{id}        (permiso `users.view`)
 /// - POST /api/users              (permiso de gestion del rol objetivo)
 /// - PATCH /api/users/{id}        (permiso de gestion del rol objetivo)
+/// - PATCH /api/users/me/password (autenticado: PIN propio con el actual)
 /// - POST /api/users/{id}/activate   (permiso de gestion del rol)
 /// - POST /api/users/{id}/deactivate (permiso de gestion del rol)
 ///
@@ -75,6 +76,19 @@ class UserService {
     };
     final data = await _client.patch('${ApiConfig.usersPath}/$id', body: body);
     return User.fromJson(data as Map<String, dynamic>);
+  }
+
+  /// Cambia el PIN de la cuenta autenticada. Autoservicio: cualquier
+  /// usuario confirma su PIN actual y propone uno nuevo; no requiere
+  /// permisos de gestion (el servidor verifica el PIN actual).
+  Future<void> changeOwnPin({
+    required String currentPin,
+    required String newPin,
+  }) async {
+    await _client.patch('${ApiConfig.usersPath}/me/password', body: {
+      'current_password': currentPin,
+      'new_password': newPin,
+    });
   }
 
   /// Reactiva una cuenta desactivada.

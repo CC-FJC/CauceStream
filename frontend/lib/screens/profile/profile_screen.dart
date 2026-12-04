@@ -4,10 +4,12 @@
 /// - El backend no expone `/users/me`; el id del usuario se decodifica
 ///   del JWT y se consulta GET /api/users/{id}.
 /// - ADMINISTRADOR posee `users.view` y el permiso de gestion de su
-///   rol, por lo que ve su perfil completo y puede editar nombre,
-///   correo y PIN (PATCH /api/users/{id}).
-/// - MEDIADOR recibe 403 en ambas operaciones: perfil de SOLO LECTURA
+///   rol, por lo que ve su perfil completo y puede editar nombre y
+///   correo (PATCH /api/users/{id}).
+/// - MEDIADOR recibe 403 en esas operaciones: perfil de SOLO LECTURA
 ///   con los datos disponibles localmente (correo del login + token).
+/// - El cambio del PIN propio es autoservicio para cualquier rol:
+///   PATCH /api/users/me/password confirma el PIN actual.
 /// - No existe endpoint de logout: cerrar sesion elimina el token
 ///   almacenado localmente y redirige al login.
 library;
@@ -560,76 +562,11 @@ class _SecurityCard extends StatelessWidget {
   final bool restricted;
 
   void _openPinDialog(BuildContext context) {
-    if (!isAdmin) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Solo un administrador puede actualizar el PIN desde este perfil.',
-          ),
-        ),
-      );
-      return;
-    }
-    final controller = TextEditingController();
+    // Autoservicio: cualquier usuario autenticado puede cambiar su
+    // propio PIN confirmando el actual; el dialogo gestiona el flujo.
     showDialog<void>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: Colors.white,
-        title: const Text('Actualizar PIN de Seguridad'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text(
-              'El nuevo PIN debe tener exactamente 4 digitos numericos.',
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: controller,
-              keyboardType: TextInputType.number,
-              maxLength: 4,
-              obscureText: true,
-              autofocus: true,
-              decoration: const InputDecoration(
-                counterText: '',
-                hintText: '****',
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              final pin = controller.text.trim();
-              if (!RegExp(r'^\d{4}$').hasMatch(pin)) {
-                ScaffoldMessenger.of(dialogContext).showSnackBar(
-                  const SnackBar(
-                    content: Text('El PIN debe tener 4 digitos numericos.'),
-                  ),
-                );
-                return;
-              }
-              final session = context.read<SessionController>();
-              Navigator.of(dialogContext).pop();
-              final updated = await session.updateOwnProfile(pin: pin);
-              if (!context.mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(
-                    updated != null
-                        ? 'PIN actualizado correctamente.'
-                        : 'El servidor rechazo la operacion.',
-                  ),
-                ),
-              );
-            },
-            child: const Text('Guardar'),
-          ),
-        ],
-      ),
+      builder: (_) => const _PinChangeDialog(),
     );
   }
 
@@ -876,6 +813,133 @@ class _VersionFooter extends StatelessWidget {
             ),
           ),
         ],
+      ],
+    );
+  }
+}
+
+/// Dialogo de cambio del PIN propio (autoservicio): pide el PIN
+/// actual, que el servidor verifica, y el nuevo. Los errores se
+/// muestran dentro del dialogo, que permanece abierto al fallar.
+class _PinChangeDialog extends StatefulWidget {
+  const _PinChangeDialog();
+
+  @override
+  State<_PinChangeDialog> createState() => _PinChangeDialogState();
+}
+
+class _PinChangeDialogState extends State<_PinChangeDialog> {
+  final _currentController = TextEditingController();
+  final _newController = TextEditingController();
+
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _currentController.dispose();
+    _newController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    final currentPin = _currentController.text.trim();
+    final newPin = _newController.text.trim();
+    if (!RegExp(r'^\d{4}$').hasMatch(currentPin) ||
+        !RegExp(r'^\d{4}$').hasMatch(newPin)) {
+      setState(() => _error = 'Ambos PIN deben tener 4 digitos numericos.');
+      return;
+    }
+    if (newPin == currentPin) {
+      setState(() => _error = 'El nuevo PIN debe ser distinto del actual.');
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    final session = context.read<SessionController>();
+    final error = await session.changeOwnPin(
+      currentPin: currentPin,
+      newPin: newPin,
+    );
+    if (!mounted) return;
+    if (error != null) {
+      setState(() {
+        _saving = false;
+        _error = error;
+      });
+      return;
+    }
+    final messenger = ScaffoldMessenger.of(context);
+    Navigator.of(context).pop();
+    messenger.showSnackBar(
+      const SnackBar(content: Text('PIN actualizado correctamente.')),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: Colors.white,
+      title: const Text('Actualizar PIN de Seguridad'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text(
+            'Confirma tu PIN actual y elige uno nuevo de 4 digitos.',
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _currentController,
+            keyboardType: TextInputType.number,
+            maxLength: 4,
+            obscureText: true,
+            autofocus: true,
+            decoration: const InputDecoration(
+              counterText: '',
+              labelText: 'PIN actual',
+            ),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _newController,
+            keyboardType: TextInputType.number,
+            maxLength: 4,
+            obscureText: true,
+            decoration: const InputDecoration(
+              counterText: '',
+              labelText: 'Nuevo PIN',
+            ),
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: 10),
+            Text(
+              _error!,
+              style: const TextStyle(
+                color: CauceColors.error,
+                fontSize: 12,
+              ),
+            ),
+          ],
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.of(context).pop(),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          onPressed: _saving ? null : _save,
+          child: _saving
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2.5),
+                )
+              : const Text('Guardar'),
+        ),
       ],
     );
   }

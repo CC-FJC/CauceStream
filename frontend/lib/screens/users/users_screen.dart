@@ -142,29 +142,12 @@ class _UsersScreenState extends State<UsersScreen> {
     );
   }
 
-  Future<void> _openNewUserSheet() async {
-    final controller = context.read<UsersController>();
-    final created = await showModalBottomSheet<bool>(
-      context: context,
-      backgroundColor: CauceColors.peachSurfaceContainerLow,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (sheetContext) => _UserFormSheet(
-        roles: controller.roles,
-        onSubmit: (name, email, pin, role) async {
-          final error = await controller.createUser(
-            name: name,
-            email: email,
-            pin: pin,
-            role: role,
-          );
-          if (error != null) return error;
-          return null;
-        },
-      ),
-    );
+  Future<void> _openNewUser() async {
+    // La pantalla de registro hace pop(true) cuando la cuenta nacio:
+    // aqui solo se confirma al operador (la lista se refresca sola
+    // via el controlador compartido). Sin generico en pushNamed: el
+    // router devuelve rutas dynamic y el cast a Route<bool?> reventaria.
+    final created = await Navigator.of(context).pushNamed(Routes.userRegister);
     if (!mounted || created != true) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
@@ -289,7 +272,7 @@ class _UsersScreenState extends State<UsersScreen> {
             right: 16,
             bottom: 16,
             child: FloatingActionButton.extended(
-              onPressed: _openNewUserSheet,
+              onPressed: _openNewUser,
               backgroundColor: CauceColors.peachPrimaryContainer,
               foregroundColor: Colors.white,
               icon: const Icon(Icons.person_add, size: 22),
@@ -1032,211 +1015,6 @@ class _RemoveTile extends StatelessWidget {
     );
   }
 }
-
-/// Formulario de nuevo usuario: nombre, correo, PIN (4 digitos) y
-/// rol del dominio. El backend exige el permiso de gestion del rol
-/// objetivo; los errores del servidor se muestran en el propio
-/// formulario sin cerrarlo.
-class _UserFormSheet extends StatefulWidget {
-  const _UserFormSheet({
-    required this.roles,
-    required this.onSubmit,
-  });
-
-  final List<Role> roles;
-
-  /// Ejecuta el POST; devuelve el mensaje de error o null en exito.
-  final Future<String?> Function(String name, String email, String pin,
-      String role) onSubmit;
-
-  @override
-  State<_UserFormSheet> createState() => _UserFormSheetState();
-}
-
-class _UserFormSheetState extends State<_UserFormSheet> {
-  late final TextEditingController _name;
-  late final TextEditingController _email;
-  late final TextEditingController _pin;
-  late String _role;
-  bool _saving = false;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    _name = TextEditingController();
-    _email = TextEditingController();
-    _pin = TextEditingController();
-    _role = widget.roles.isNotEmpty ? widget.roles.first.name : 'MEDIADOR';
-  }
-
-  @override
-  void dispose() {
-    _name.dispose();
-    _email.dispose();
-    _pin.dispose();
-    super.dispose();
-  }
-
-  Future<void> _save() async {
-    final name = _name.text.trim();
-    final email = _email.text.trim();
-    final pin = _pin.text.trim();
-    if (name.isEmpty || email.isEmpty) {
-      setState(() => _error = 'Nombre y correo son obligatorios.');
-      return;
-    }
-    if (!RegExp(r'^\d{4}$').hasMatch(pin)) {
-      setState(() => _error = 'El PIN debe tener 4 digitos numericos.');
-      return;
-    }
-    setState(() {
-      _saving = true;
-      _error = null;
-    });
-    final error = await widget.onSubmit(name, email, pin, _role);
-    if (!mounted) return;
-    if (error != null) {
-      setState(() {
-        _saving = false;
-        _error = error;
-      });
-      return;
-    }
-    Navigator.of(context).pop(true);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        20,
-        20,
-        20,
-        20 + MediaQuery.viewInsetsOf(context).bottom,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Text(
-            'NUEVO USUARIO',
-            style: TextStyle(
-              fontFamily: CauceTheme.displayFont,
-              fontSize: 20,
-              fontWeight: FontWeight.w700,
-              color: CauceColors.maroon,
-            ),
-          ),
-          const SizedBox(height: 4),
-          const Text(
-            'La cuenta queda activa de inmediato con el PIN indicado.',
-            style: TextStyle(
-              fontFamily: CauceTheme.bodyFont,
-              fontSize: 12,
-              height: 1.4,
-              color: CauceColors.peachOnSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: 16),
-          TextField(
-            controller: _name,
-            textCapitalization: TextCapitalization.words,
-            decoration: const InputDecoration(
-              labelText: 'Nombre',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _email,
-            keyboardType: TextInputType.emailAddress,
-            decoration: const InputDecoration(
-              labelText: 'Correo',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _pin,
-            keyboardType: TextInputType.number,
-            maxLength: 4,
-            obscureText: true,
-            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-            decoration: const InputDecoration(
-              labelText: 'PIN (4 digitos)',
-              counterText: '',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: 10),
-          DropdownButtonFormField<String>(
-            initialValue: widget.roles.any((r) => r.name == _role)
-                ? _role
-                : widget.roles.isNotEmpty
-                      ? widget.roles.first.name
-                      : null,
-            items: [
-              for (final role in widget.roles)
-                DropdownMenuItem(
-                  value: role.name,
-                  child: Text(roleLabel(role.name)),
-                ),
-            ],
-            onChanged: (value) {
-              if (value != null) setState(() => _role = value);
-            },
-            decoration: const InputDecoration(
-              labelText: 'Rol',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          if (_error != null) ...[
-            const SizedBox(height: 10),
-            Text(
-              _error!,
-              style: const TextStyle(color: CauceColors.error, fontSize: 12),
-            ),
-          ],
-          const SizedBox(height: 16),
-          FilledButton(
-            onPressed: _saving ? null : _save,
-            style: FilledButton.styleFrom(
-              backgroundColor: CauceColors.peachPrimaryContainer,
-              padding: const EdgeInsets.symmetric(vertical: 14),
-              shape: const StadiumBorder(),
-            ),
-            child: _saving
-                ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2.5,
-                      color: Colors.white,
-                    ),
-                  )
-                : const Text(
-                    'Crear Usuario',
-                    style: TextStyle(
-                      fontFamily: CauceTheme.displayFont,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-          ),
-          const SizedBox(height: 8),
-          TextButton(
-            onPressed:
-                _saving ? null : () => Navigator.of(context).pop(false),
-            child: const Text('Cancelar'),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Hoja de edicion de un usuario existente: nombre, correo y rol
 /// (PATCH). Campos vacios mantienen el valor actual.
 class _UserEditSheet extends StatefulWidget {
   const _UserEditSheet({required this.user, required this.roles});
@@ -1332,11 +1110,26 @@ class _UserEditSheetState extends State<_UserEditSheet> {
           ),
           const SizedBox(height: 16),
           FilledButton(
-            onPressed: () => Navigator.of(context).pop((
-              _name.text.trim(),
-              _email.text.trim(),
-              _role != widget.user.role.name ? _role : null,
-            )),
+            onPressed: () {
+              final email = _email.text.trim();
+              if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text(
+                      'El correo debe tener un formato valido '
+                      '(ej. usuario@dominio.com).',
+                    ),
+                    backgroundColor: CauceColors.error,
+                  ),
+                );
+                return;
+              }
+              Navigator.of(context).pop((
+                _name.text.trim(),
+                email,
+                _role != widget.user.role.name ? _role : null,
+              ));
+            },
             style: FilledButton.styleFrom(
               backgroundColor: CauceColors.peachPrimaryContainer,
               padding: const EdgeInsets.symmetric(vertical: 14),

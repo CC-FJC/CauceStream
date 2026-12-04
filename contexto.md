@@ -187,6 +187,15 @@ Los permisos, en cambio, sí pueden cambiar con el tiempo.
 
 La autorización debe basarse en permisos y no en comprobaciones dispersas del nombre del rol.
 
+### PIN propio (autoservicio)
+
+Cualquier usuario autenticado (administrador o mediador) puede cambiar
+el PIN de su propia cuenta con `PATCH /api/users/me/password`,
+confirmando el PIN actual: el PIN vigente actúa como prueba de
+identidad y no se requiere ningún permiso de gestión. La edición del
+PIN de *otros* usuarios sigue siendo exclusiva del administrador vía
+`PATCH /api/users/{id}`.
+
 ## 10. Experiencias
 
 Una experiencia representa una actividad, instalación o contenido interactivo disponible en la Sala Cauce.

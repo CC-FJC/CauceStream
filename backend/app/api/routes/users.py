@@ -9,10 +9,25 @@ from fastapi import APIRouter, Depends, status
 
 from app.api.deps import get_current_user, get_user_service, require_permission
 from app.models.user import User
-from app.schemas.user import UserCreate, UserRead, UserUpdate
+from app.schemas.user import OwnPasswordUpdate, UserCreate, UserRead, UserUpdate
 from app.services.user_service import UserService
 
 router = APIRouter(prefix="/users", tags=["users"])
+
+
+@router.patch(
+    "/me/password",
+    response_model=UserRead,
+    summary="Change own PIN",
+)
+async def change_own_password(
+    payload: OwnPasswordUpdate,
+    actor: User = Depends(get_current_user),
+    service: UserService = Depends(get_user_service),
+) -> User:
+    """Self-service PIN change. Any authenticated user may replace their
+    own PIN after confirming the current one; no management permission."""
+    return await service.change_own_password(actor, payload)
 
 
 @router.post(

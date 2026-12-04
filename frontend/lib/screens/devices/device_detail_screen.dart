@@ -224,6 +224,10 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
     // si ya esta lista, no hay peticion nueva.
     await library.ensureLoaded();
     if (!mounted) return;
+    // Stale-while-revalidate: el sheet abre con lo cacheado y la
+    // biblioteca se revalida en vivo (p. ej. al volver tras una caida
+    // de red la lista se llena sola, sin salir y volver a entrar).
+    unawaited(library.refresh());
     final currentId =
         _localAssignment?.mediaId ??
         context
@@ -238,7 +242,6 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (sheetContext) => _MediaPickerSheet(
-        media: library.media,
         currentMediaId: currentId,
         thumbnails: library.thumbnails,
         isVrHeadset: _latestFrom(
@@ -838,14 +841,12 @@ class _MediaThumbnailState extends State<_MediaThumbnail> {
 /// como "Actual" y confirmacion explicita antes del PUT.
 class _MediaPickerSheet extends StatefulWidget {
   const _MediaPickerSheet({
-    required this.media,
     required this.currentMediaId,
     required this.thumbnails,
     required this.onSelected,
     this.isVrHeadset = false,
   });
 
-  final List<Media> media;
   final int? currentMediaId;
   final ThumbnailService thumbnails;
 
@@ -879,7 +880,12 @@ class _MediaPickerSheetState extends State<_MediaPickerSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final items = widget.media
+    // En vivo: el sheet observa el controlador compartido. Al abrir se
+    // lanza una revalidacion (ver _openMediaPicker): si la primera
+    // carga fue offline, la lista se llena sola cuando llega la red.
+    final library = context.watch<MediaLibraryController>();
+    final media = library.media;
+    final items = media
         .where((m) => _filter == 'all' || m.mediaType == _filter)
         .toList();
     return Padding(
@@ -925,7 +931,9 @@ class _MediaPickerSheetState extends State<_MediaPickerSheet> {
               ],
             ),
             const SizedBox(height: 10),
-            if (items.isEmpty)
+            if (media.isEmpty)
+              _emptyLibraryArea(library)
+            else if (items.isEmpty)
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 24),
                 child: Text(
@@ -1037,6 +1045,53 @@ class _MediaPickerSheetState extends State<_MediaPickerSheet> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  /// Sin medios cargados en el sheet: estado en vivo de la biblioteca
+  /// compartida — spinner en carga, mensaje con reintento en fallo (la
+  /// revalidacion es la misma [MediaLibraryController.refresh] que
+  /// llena el resto de la app) o aviso de biblioteca vacia.
+  Widget _emptyLibraryArea(MediaLibraryController library) {
+    final status = library.status;
+    final loading = status == MediaLibraryStatus.loading;
+    final error = status == MediaLibraryStatus.error;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 24),
+      child: Column(
+        children: [
+          if (loading)
+            const SizedBox(
+              width: 22,
+              height: 22,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+          const SizedBox(height: 10),
+          Text(
+            switch (status) {
+              MediaLibraryStatus.loading => 'Cargando biblioteca...',
+              MediaLibraryStatus.error => 'No fue posible cargar la biblioteca.',
+              _ => 'La biblioteca esta vacia. Sube medios desde la pestana Biblioteca.',
+            },
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontFamily: CauceTheme.bodyFont,
+              fontSize: 13,
+              color: CauceColors.peachOnSurfaceVariant,
+            ),
+          ),
+          if (error) ...[
+            const SizedBox(height: 12),
+            FilledButton(
+              onPressed: library.refresh,
+              style: FilledButton.styleFrom(
+                backgroundColor: CauceColors.peachPrimaryContainer,
+              ),
+              child: const Text('Reintentar'),
+            ),
+          ],
+        ],
       ),
     );
   }

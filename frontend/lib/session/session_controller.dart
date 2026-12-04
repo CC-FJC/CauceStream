@@ -243,6 +243,26 @@ class SessionController extends ChangeNotifier {
     }
   }
 
+  /// Cambia el PIN de la cuenta autenticada (autoservicio: cualquier
+  /// rol, sin permisos de gestion). El servidor verifica el PIN
+  /// actual. Devuelve null si fue bien o un mensaje de error legible
+  /// si la operacion fue rechazada.
+  Future<String?> changeOwnPin({
+    required String currentPin,
+    required String newPin,
+  }) async {
+    if (_payload == null) return 'No hay sesion activa.';
+    try {
+      await _userService.changeOwnPin(
+        currentPin: currentPin,
+        newPin: newPin,
+      );
+      return null;
+    } on ApiException catch (e) {
+      return e.message;
+    }
+  }
+
   /// Cierra la sesion. No existe endpoint de logout en el backend, asi
   /// que la invalidacion es local: se eliminan token y correo guardados.
   Future<void> logout() async {

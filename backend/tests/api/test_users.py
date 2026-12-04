@@ -240,3 +240,64 @@ async def test_pin_with_leading_zeros(client, admin):
 
     new_token = await login(client, "zeros@example.com", "0042")
     assert new_token
+
+
+async def test_mediator_changes_own_pin(client, mediator):
+    """Self-service PIN: a mediator (no management permission) can change
+    their own PIN after confirming the current one."""
+    token = await login(client, MEDIATOR_EMAIL, MEDIATOR_PASSWORD)
+    response = await client.patch(
+        "/api/users/me/password",
+        json={"current_password": MEDIATOR_PASSWORD, "new_password": "9999"},
+        headers=bearer(token),
+    )
+    assert response.status_code == 200, response.text
+    assert "password_hash" not in response.json()
+
+    # The old PIN no longer logs in; the new one does.
+    old_login = await client.post(
+        "/api/auth/login",
+        json={"email": MEDIATOR_EMAIL, "password": MEDIATOR_PASSWORD},
+    )
+    assert old_login.status_code == 401
+    assert await login(client, MEDIATOR_EMAIL, "9999")
+
+
+async def test_change_own_pin_requires_current(client, mediator):
+    token = await login(client, MEDIATOR_EMAIL, MEDIATOR_PASSWORD)
+    response = await client.patch(
+        "/api/users/me/password",
+        json={"current_password": "0000", "new_password": "9999"},
+        headers=bearer(token),
+    )
+    assert response.status_code == 400
+    # Nothing changed: the old PIN still works.
+    assert await login(client, MEDIATOR_EMAIL, MEDIATOR_PASSWORD)
+
+
+async def test_change_own_pin_rejects_same_pin(client, mediator):
+    token = await login(client, MEDIATOR_EMAIL, MEDIATOR_PASSWORD)
+    response = await client.patch(
+        "/api/users/me/password",
+        json={"current_password": MEDIATOR_PASSWORD, "new_password": MEDIATOR_PASSWORD},
+        headers=bearer(token),
+    )
+    assert response.status_code == 400
+
+
+async def test_change_own_pin_validates_format(client, mediator):
+    token = await login(client, MEDIATOR_EMAIL, MEDIATOR_PASSWORD)
+    response = await client.patch(
+        "/api/users/me/password",
+        json={"current_password": MEDIATOR_PASSWORD, "new_password": "12ab"},
+        headers=bearer(token),
+    )
+    assert response.status_code == 422
+
+
+async def test_change_own_pin_requires_auth(client):
+    response = await client.patch(
+        "/api/users/me/password",
+        json={"current_password": "1234", "new_password": "9999"},
+    )
+    assert response.status_code == 401
