@@ -1,20 +1,29 @@
-"""TEMPORAL: encendido y apagado global de la sala Cauce.
+"""Control Maestro de Sala: encendido y apagado de todos los
+dispositivos del inventario.
 
-Endpoint de transicion que dispara las tareas programadas de Windows
-`Cauce_ON` / `Cauce_OFF`. Toda la logica y la guia de reemplazo estan
-documentadas en `backend/docs/room_power_temporal.md`.
+La orden exige el permiso `devices.control` Y el PIN del operador
+(verificado contra su cuenta: freno contra pulsaciones accidentales).
+Ejecuta en paralelo el mismo camino de control que el endpoint
+individual (ver `app/power/executor.py`); el progreso del job se
+consulta con GET. Documentacion completa en
+`backend/docs/room_master.md`.
 """
 
 from fastapi import APIRouter, Depends, status
 
-from app.api.deps import get_room_power_service, require_permission
+from app.api.deps import (
+    get_device_service,
+    get_room_master_service,
+    require_permission,
+)
 from app.models.user import User
 from app.schemas.room import (
     RoomPowerAccepted,
     RoomPowerRequest,
     RoomPowerStatus,
 )
-from app.services.room_power_service import RoomPowerService
+from app.services.device_service import DeviceService
+from app.services.room_master_service import RoomMasterService
 
 router = APIRouter(prefix="/room", tags=["room"])
 
@@ -23,35 +32,42 @@ router = APIRouter(prefix="/room", tags=["room"])
     "/power",
     response_model=RoomPowerAccepted,
     status_code=status.HTTP_202_ACCEPTED,
-    summary="Turn the whole room on or off (temporary)",
+    summary="Turn the whole room on or off (master fan-out)",
 )
 async def set_room_power(
     payload: RoomPowerRequest,
     actor: User = Depends(require_permission("devices.control")),
-    service: RoomPowerService = Depends(get_room_power_service),
+    service: DeviceService = Depends(get_device_service),
+    master: RoomMasterService = Depends(get_room_master_service),
 ):
-    """Disparar la tarea programada de encendido o apagado global.
+    """Aceptar la orden maestra y disparar el job en segundo plano.
 
-    Devuelve 202: la tarea se lanza en segundo plano y la API no espera
-    a que la sala termine de encender o apagar. Usa `GET /room/power`
-    para verificar el resultado de la ultima ejecucion.
+    El 202 significa "job lanzado", no "sala encendida": cada
+    dispositivo tarda (ADB, Wake-on-LAN, esperas de arranque) y el
+    resultado por equipo se consulta con `GET /room/power`. El PIN del
+    body se verifica contra la cuenta del operador (400 si no coincide)
+    y solo un job corre a la vez (409 si ya hay uno activo).
     """
-    task_name = await service.set_power(payload.action)
-    return RoomPowerAccepted(action=payload.action, task_name=task_name)
+    devices = await service.list_devices()
+    job = await master.start_power(actor, payload.action, payload.pin, devices)
+    return RoomPowerAccepted(
+        job_id=job.job_id, action=payload.action, total=job.total
+    )
 
 
 @router.get(
     "/power",
     response_model=RoomPowerStatus,
-    summary="Room power tasks status (temporary)",
+    summary="Room master job progress",
 )
 async def get_room_power(
     actor: User = Depends(require_permission("devices.control")),
-    service: RoomPowerService = Depends(get_room_power_service),
+    master: RoomMasterService = Depends(get_room_master_service),
 ):
-    """Ultimo resultado de las tareas Cauce_ON y Cauce_OFF.
+    """Progreso del job maestro en curso o del ultimo terminado.
 
-    La fuente de verdad es Task Scheduler (Get-ScheduledTaskInfo); no se
-    persiste nada en la base de datos.
+    El estado vive en memoria (no hay historial en la BD): tras un
+    reinicio del backend vuelve a `state=none`. El estado autoritativo
+    de cada pantalla sigue llegando por los heartbeats.
     """
-    return await service.get_status()
+    return await master.status()

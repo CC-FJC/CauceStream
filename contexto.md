@@ -116,6 +116,23 @@ Por esta razón, la IP no debe utilizarse como identificador permanente del disp
 
 El sistema debe identificar los dispositivos mediante un identificador propio y permitir actualizar su información de conexión.
 
+### Identidad del dispositivo (device_uid)
+
+El `device_uid` es la identidad con la que el servidor registra cada
+equipo (heartbeats, canal WS, asignaciones) y NO es el nombre visible:
+
+- **Android** (Quest, tablets, TV boxes): el nombre configurado del
+  equipo cuando existe y difiere del modelo de fábrica; si falta
+  (Horizon OS no expone `device_name`, TV boxes vacías), `Build.MODEL`
+  más un sufijo de 6 hex de `ANDROID_ID` (p. ej.
+  `Meta Quest 3S-a7f2c1`). El sufijo es único por equipo y estable:
+  sobrevive a reinstalaciones de la app y solo cambia con reset de
+  fábrica o cambio de perfil de usuario.
+- **Windows**: nombre del equipo (`COMPUTERNAME`). **Linux**: hostname.
+
+Renombrar un visor/tablet ya no rompe el registro; el nombre bonito lo
+edita el operador en el registro del servidor sin tocar la identidad.
+
 ## 7. Autoconfiguración de dispositivos
 
 Los dispositivos cliente conocen la dirección del servidor Cauce y pueden comunicarse con él.
@@ -241,6 +258,23 @@ Entre las operaciones previstas están:
 Las capacidades reales dependerán del tipo de dispositivo y de la aplicación cliente.
 
 El backend no debe asumir que todos los dispositivos soportan las mismas operaciones.
+
+### Control Maestro de Sala
+
+Encender o apagar **toda la sala** es una orden maestra sobre el
+inventario completo (`POST /api/room/power` con `{action, pin}`): exige
+el permiso `devices.control` y el **PIN del operador** (verificado
+contra su cuenta; es el freno contra pulsaciones accidentales, no un
+permiso). El servidor ejecuta en paralelo, con concurrencia acotada,
+el mismo control por dispositivo del endpoint individual (WebSocket
+según capability reportada, ADB, Samsung MDC, Wake-on-LAN), y el
+progreso del job se consulta con `GET /api/room/power`. El job vive en
+memoria del servidor (sin persistencia); el estado autoritativo de
+cada pantalla sigue siendo su heartbeat. Solo un job corre a la vez.
+
+La implementación temporal que disparaba las tareas programadas de
+Windows `Cauce_ON`/`Cauce_OFF` fue retirada; ver
+`backend/docs/room_master.md`.
 
 ## 12. Distribución de contenido
 

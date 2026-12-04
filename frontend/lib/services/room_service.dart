@@ -1,22 +1,18 @@
-/// Servicio del endpoint TEMPORAL de encendido/apagado maestro de la
-/// sala. VER backend/docs/room_power_temporal.md: este contrato sera
-/// reemplazado por el control maestro individualizado por dispositivo,
-/// por eso vive aislado de [DeviceService].
+/// Servicio del Control Maestro de Sala (encendido/apagado REAL de
+/// todos los dispositivos del inventario). Ver
+/// backend/docs/room_master.md: la orden ejecuta por dispositivo el
+/// mismo camino que POST /api/devices/{uid}/power.
 ///
-/// Contrato real (permiso `devices.control` en ambos):
-/// - POST /api/room/power   body {"action": "on"|"off"}
-///   -> 202 {"action", "task_name"}: la tarea programada de Windows
-///   (Cauce_ON / Cauce_OFF) fue DISPARADA, no completada. El
-///   encendido/apagado real es asincronico.
+/// Contrato real (permiso `devices.control` + PIN del operador):
+/// - POST /api/room/power   body {"action": "on"|"off", "pin": "NNNN"}
+///   -> 202 {"job_id", "action", "total"}: el job maestro fue aceptado
+///   y corre en segundo plano; NO garantiza que la sala este
+///   encendida/apagada. El PIN incorrecto responde 400 y un job
+///   en curso responde 409.
 /// - GET /api/room/power
-///   -> 200 {"on": {...}, "off": {...}}: ultima ejecucion de cada
-///   tarea segun el Programador de Tareas del servidor (fuente de
-///   verdad; nada se persiste en la BD).
-///
-/// Errores:
-/// - 502 {code: host_command_failed}: el servidor no pudo lanzar la
-///   tarea de Windows (PowerShell/tarea programada caida).
-/// - 403: sin `devices.control`. 401: sesion invalida.
+///   -> 200 {"state": "none"|"running"|"completed", "results": [...],
+///   "succeeded", "failed", ...}: progreso del job en memoria del
+///   servidor (nada se persiste en la BD).
 library;
 
 import '../core/config/api_config.dart';
@@ -28,23 +24,25 @@ class RoomService {
 
   final ApiClient _client;
 
-  /// Dispara la tarea maestra de encendido o apagado de la sala.
+  /// Acepta la orden maestra de encendido o apagado de la sala.
   ///
-  /// Devuelve la confirmacion del disparo (202): NO garantiza que la
-  /// sala este encendida/apagada; el resultado se verifica con
-  /// [getStatus]. Lanza `ApiException` 502 (host_command_failed) si
-  /// el servidor no pudo lanzar la tarea y 403 sin `devices.control`.
-  Future<RoomPowerAccepted> setPower(RoomPowerAction action) async {
+  /// Devuelve la confirmacion del job (202): NO garantiza que la sala
+  /// este encendida/apagada; el resultado por dispositivo se consulta
+  /// con [getStatus]. Lanza `ApiException` 400 si el PIN no coincide,
+  /// 409 si ya hay una orden en curso y 403 sin `devices.control`.
+  Future<RoomPowerAccepted> setPower(
+    RoomPowerAction action, {
+    required String pin,
+  }) async {
     final data = await _client.post(
       '${ApiConfig.roomPowerPath}/power',
-      body: {'action': action.wireName},
+      body: {'action': action.wireName, 'pin': pin},
     );
     return RoomPowerAccepted.fromJson(data as Map<String, dynamic>);
   }
 
-  /// Estado de las tareas Cauce_ON y Cauce_OFF (ultima ejecucion,
-  /// resultado y si alguna esta corriendo). Fuente de verdad del
-  /// resultado tras un [setPower].
+  /// Progreso del job maestro en curso o del ultimo terminado
+  /// (fuente de verdad del resultado tras un [setPower]).
   Future<RoomPowerStatus> getStatus() async {
     final data = await _client.get('${ApiConfig.roomPowerPath}/power');
     return RoomPowerStatus.fromJson(data as Map<String, dynamic>);

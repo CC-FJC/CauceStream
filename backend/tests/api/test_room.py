@@ -1,18 +1,23 @@
-"""Tests for the temporary room power endpoint (POST/GET /api/room/power)
-and its service seam (_run_powershell).
+"""Tests del Control Maestro de Sala (POST/GET /api/room/power).
 
-The real PowerShell invocation is never exercised here: the service
-seam is monkeypatched. Tests run the app in-process like the other API
-tests.
+El abanico real nunca se ejecuta: el registry se sustituye por
+controladores scripteados. Los tests cubren la autorizacion (permiso
+`devices.control` + PIN del operador), el informe de progreso y los
+fallos parciales/deadline.
 """
+
+import asyncio
 
 import pytest
 
-from app.api.deps import get_room_power_service
-from app.core.exceptions import HostCommandError
-from app.main import app
-from app.schemas.room import RoomPowerStatus, RoomTaskStatus
-from app.services.room_power_service import RoomPowerService
+from app.core.config import get_settings
+from app.power.base import (
+    DevicePowerController,
+    PowerControllerRegistry,
+    PowerResult,
+)
+from app.services import room_master_service as rms
+from app.services.room_master_service import RoomMasterService
 from tests.conftest import (
     ADMIN_EMAIL,
     ADMIN_PASSWORD,
@@ -23,229 +28,251 @@ from tests.conftest import (
 )
 
 
-class FakeRoomPowerService:
-    """In-memory replacement for RoomPowerService (API-level tests)."""
+class ScriptedController(DevicePowerController):
+    """Controlador determinista: falla los uid indicados, y puede
+    bloquearse tras una puerta (asyncio.Event) o retrasarse `delay`s."""
 
-    def __init__(self) -> None:
-        self.actions: list[str] = []
-        self.fail = False
-        self.status = RoomPowerStatus(
-            on=RoomTaskStatus(
-                task_name="Cauce_ON",
-                last_run_time=None,
-                last_task_result=267011,
-                running=False,
-                succeeded=None,
-            ),
-            off=RoomTaskStatus(
-                task_name="Cauce_OFF",
-                last_run_time=None,
-                last_task_result=267011,
-                running=False,
-                succeeded=None,
-            ),
+    method = "fake"
+    requires_live_channel = False
+
+    def __init__(self, fail_uids=(), delay=0.0, gate=None):
+        self.fail_uids = set(fail_uids)
+        self.delay = delay
+        self.gate = gate
+        self.calls: list[tuple[str, str]] = []
+
+    def _result(self, action: str, device) -> PowerResult:
+        return PowerResult(
+            action=action,
+            method=self.method,
+            executed=True,
+            success=device.device_uid not in self.fail_uids,
+            detail="ok" if device.device_uid not in self.fail_uids else "fallo simulado",
         )
 
-    async def set_power(self, action: str) -> str:
-        if self.fail:
-            raise HostCommandError("Powershell.exe not found")
-        self.actions.append(action)
-        return "Cauce_ON" if action == "on" else "Cauce_OFF"
+    async def _act(self, action: str, device) -> PowerResult:
+        self.calls.append((action, device.device_uid))
+        if self.gate is not None:
+            await self.gate.wait()
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        return self._result(action, device)
 
-    async def get_status(self) -> RoomPowerStatus:
-        if self.fail:
-            raise HostCommandError("Get-ScheduledTaskInfo failed")
-        return self.status
+    async def turn_on(self, device) -> PowerResult:
+        return await self._act("on", device)
+
+    async def turn_off(self, device) -> PowerResult:
+        return await self._act("off", device)
+
+
+class ChannelOnlyController(ScriptedController):
+    """Sin canal WebSocket vivo: ejerce el camino `no_channel`."""
+
+    method = "fake-ws"
+    requires_live_channel = True
 
 
 @pytest.fixture
-def room_service():
-    return FakeRoomPowerService()
+def fake_registry():
+    return PowerControllerRegistry()
 
 
 @pytest.fixture
-def use_fake_room_service(room_service):
-    app.dependency_overrides[get_room_power_service] = lambda: room_service
-    yield room_service
-    app.dependency_overrides.pop(get_room_power_service, None)
+def master_service(fake_registry):
+    """Singleton fresco por test con el registry falso inyectado."""
+    service = RoomMasterService(registry=fake_registry)
+    previous = rms._singleton
+    rms._singleton = service
+    yield service
+    rms._singleton = previous
+
+
+async def register_device(client, token, uid, name):
+    response = await client.post(
+        "/api/devices",
+        json={
+            "device_uid": uid,
+            "name": name,
+            "type": "screen",
+            "ip_address": "10.15.1.151",
+            "port": 8001,
+        },
+        headers=bearer(token),
+    )
+    assert response.status_code == 201, response.text
+
+
+async def wait_completed(client, token, timeout=5.0) -> dict:
+    deadline = asyncio.get_event_loop().time() + timeout
+    while True:
+        response = await client.get("/api/room/power", headers=bearer(token))
+        assert response.status_code == 200, response.text
+        body = response.json()
+        if body["state"] == "completed":
+            return body
+        if asyncio.get_event_loop().time() > deadline:
+            pytest.fail("master job did not complete in time")
+        await asyncio.sleep(0.02)
 
 
 async def test_power_requires_authentication(client):
-    response = await client.post("/api/room/power", json={"action": "on"})
-
+    response = await client.post(
+        "/api/room/power", json={"action": "on", "pin": "1234"}
+    )
     assert response.status_code == 401
 
 
-async def test_power_forbidden_for_mediator(client, mediator, use_fake_room_service):
+async def test_power_forbidden_for_mediator(client, mediator):
     token = await login(client, MEDIATOR_EMAIL, MEDIATOR_PASSWORD)
-
     response = await client.post(
-        "/api/room/power", json={"action": "on"}, headers=bearer(token)
+        "/api/room/power", json={"action": "on", "pin": MEDIATOR_PASSWORD}
     )
-
     assert response.status_code == 403
-    assert use_fake_room_service.actions == []
 
 
-async def test_power_rejects_invalid_action(client, admin):
+async def test_wrong_pin_rejected_without_starting_a_job(
+    client, admin, master_service
+):
     token = await login(client, ADMIN_EMAIL, ADMIN_PASSWORD)
-
     response = await client.post(
-        "/api/room/power", json={"action": "restart"}, headers=bearer(token)
+        "/api/room/power", json={"action": "on", "pin": "9999"}
     )
+    assert response.status_code == 400, response.text
+    assert "PIN" in response.json()["detail"]
 
+    status = await client.get("/api/room/power", headers=bearer(token))
+    assert status.json()["state"] == "none"
+    assert master_service._job is None
+
+
+async def test_master_fan_out_reports_every_device(
+    client, admin, fake_registry, master_service
+):
+    token = await login(client, ADMIN_EMAIL, ADMIN_PASSWORD)
+    controller = ScriptedController()
+    fake_registry.set_fallback(lambda: controller)
+    for i in range(3):
+        await register_device(client, token, f"UID-{i}", f"Pantalla {i}")
+
+    accepted = await client.post(
+        "/api/room/power", json={"action": "on", "pin": ADMIN_PASSWORD}
+    )
+    assert accepted.status_code == 202, accepted.text
+    body = accepted.json()
+    assert body["total"] == 3
+    assert body["job_id"]
+    assert body["action"] == "on"
+
+    # Mientras corre (o al terminar) el GET siempre responde 200 con el
+    # informe; los tres dispositivos aparecen en el orden del inventario.
+    final = await wait_completed(client, token)
+    assert final["total"] == 3
+    assert final["succeeded"] == 3
+    assert final["failed"] == 0
+    assert [r["device_uid"] for r in final["results"]] == [
+        "UID-0",
+        "UID-1",
+        "UID-2",
+    ]
+    assert all(r["method"] == "fake" and r["success"] for r in final["results"])
+
+    # La accion llego a cada dispositivo exactamente una vez.
+    assert sorted(controller.calls) == [("on", f"UID-{i}") for i in range(3)]
+
+
+async def test_partial_failure_is_reported_per_device(
+    client, admin, fake_registry, master_service
+):
+    token = await login(client, ADMIN_EMAIL, ADMIN_PASSWORD)
+    fake_registry.set_fallback(
+        lambda: ScriptedController(fail_uids={"UID-1"})
+    )
+    await register_device(client, token, "UID-0", "Pantalla 0")
+    await register_device(client, token, "UID-1", "Pantalla 1")
+    await register_device(client, token, "UID-2", "Pantalla 2")
+
+    accepted = await client.post(
+        "/api/room/power", json={"action": "off", "pin": ADMIN_PASSWORD}
+    )
+    assert accepted.status_code == 202
+
+    final = await wait_completed(client, token)
+    assert final["succeeded"] == 2
+    assert final["failed"] == 1
+    failed = [r for r in final["results"] if not r["success"]]
+    assert len(failed) == 1
+    assert failed[0]["device_uid"] == "UID-1"
+    assert failed[0]["detail"] == "fallo simulado"
+
+
+async def test_second_order_rejected_while_a_job_runs(
+    client, admin, fake_registry, master_service
+):
+    token = await login(client, ADMIN_EMAIL, ADMIN_PASSWORD)
+    gate = asyncio.Event()
+    fake_registry.set_fallback(lambda: ScriptedController(gate=gate))
+    await register_device(client, token, "UID-0", "Pantalla 0")
+
+    first = await client.post(
+        "/api/room/power", json={"action": "on", "pin": ADMIN_PASSWORD}
+    )
+    assert first.status_code == 202
+
+    second = await client.post(
+        "/api/room/power", json={"action": "off", "pin": ADMIN_PASSWORD}
+    )
+    assert second.status_code == 409
+
+    gate.set()
+    final = await wait_completed(client, token)
+    assert final["succeeded"] == 1
+
+
+async def test_no_channel_devices_fail_gracefully(
+    client, admin, fake_registry, master_service, monkeypatch
+):
+    # Sin canal vivo: la espera acotada del executor se minimiza para
+    # que el test no espere el default de 30s.
+    monkeypatch.setattr(get_settings(), "CAUCE_POWER_CHANNEL_WAIT_S", 0.01)
+    token = await login(client, ADMIN_EMAIL, ADMIN_PASSWORD)
+    fake_registry.set_fallback(lambda: ChannelOnlyController())
+    await register_device(client, token, "UID-0", "Pantalla 0")
+
+    accepted = await client.post(
+        "/api/room/power", json={"action": "on", "pin": ADMIN_PASSWORD}
+    )
+    assert accepted.status_code == 202
+
+    final = await wait_completed(client, token)
+    assert final["failed"] == 1
+    result = final["results"][0]
+    assert result["method"] == "no_channel"
+    assert result["success"] is False
+
+
+async def test_global_deadline_reports_pending_devices(
+    client, admin, fake_registry, master_service, monkeypatch
+):
+    token = await login(client, ADMIN_EMAIL, ADMIN_PASSWORD)
+    monkeypatch.setattr(get_settings(), "CAUCE_ROOM_MASTER_TIMEOUT_S", 0.05)
+    fake_registry.set_fallback(lambda: ScriptedController(delay=0.3))
+    await register_device(client, token, "UID-0", "Pantalla 0")
+
+    accepted = await client.post(
+        "/api/room/power", json={"action": "on", "pin": ADMIN_PASSWORD}
+    )
+    assert accepted.status_code == 202
+
+    final = await wait_completed(client, token)
+    assert final["state"] == "completed"
+    result = final["results"][0]
+    assert result["method"] == "deadline"
+    assert result["success"] is False
+
+
+async def test_pin_format_is_validated(client, admin, master_service):
+    await login(client, ADMIN_EMAIL, ADMIN_PASSWORD)
+    response = await client.post(
+        "/api/room/power", json={"action": "on", "pin": "12ab"}
+    )
     assert response.status_code == 422
-
-
-async def test_power_on_returns_accepted(client, admin, use_fake_room_service):
-    token = await login(client, ADMIN_EMAIL, ADMIN_PASSWORD)
-
-    response = await client.post(
-        "/api/room/power", json={"action": "on"}, headers=bearer(token)
-    )
-
-    assert response.status_code == 202
-    assert response.json() == {"action": "on", "task_name": "Cauce_ON"}
-    assert use_fake_room_service.actions == ["on"]
-
-
-async def test_power_off_returns_accepted(client, admin, use_fake_room_service):
-    token = await login(client, ADMIN_EMAIL, ADMIN_PASSWORD)
-
-    response = await client.post(
-        "/api/room/power", json={"action": "off"}, headers=bearer(token)
-    )
-
-    assert response.status_code == 202
-    assert response.json() == {"action": "off", "task_name": "Cauce_OFF"}
-
-
-async def test_power_failure_returns_502(client, admin, use_fake_room_service):
-    use_fake_room_service.fail = True
-    token = await login(client, ADMIN_EMAIL, ADMIN_PASSWORD)
-
-    response = await client.post(
-        "/api/room/power", json={"action": "on"}, headers=bearer(token)
-    )
-
-    assert response.status_code == 502
-    assert response.json()["code"] == "host_command_failed"
-
-
-async def test_status_requires_permission(client, mediator, use_fake_room_service):
-    token = await login(client, MEDIATOR_EMAIL, MEDIATOR_PASSWORD)
-
-    response = await client.get("/api/room/power", headers=bearer(token))
-
-    assert response.status_code == 403
-
-
-async def test_status_returns_task_state(client, admin, use_fake_room_service):
-    token = await login(client, ADMIN_EMAIL, ADMIN_PASSWORD)
-
-    response = await client.get("/api/room/power", headers=bearer(token))
-
-    assert response.status_code == 200
-    body = response.json()
-    assert body["on"]["task_name"] == "Cauce_ON"
-    assert body["on"]["last_task_result"] == 267011
-    assert body["on"]["last_run_time"] is None
-    assert body["on"]["succeeded"] is None
-    assert body["off"]["task_name"] == "Cauce_OFF"
-
-
-# --- Service seam tests (_run_powershell monkeypatched) ---
-
-
-class RecordingPowershell:
-    """Replaces RoomPowerService._run_powershell: records commands."""
-
-    def __init__(self, output: str = "") -> None:
-        self.commands: list[str] = []
-        self.output = output
-
-    # Sustituye al método de instancia mediante atributo de clase: no
-    # es descriptor, así que la llamada llega como self._run_powershell
-    # ( comando ) sin la instancia de RoomPowerService.
-    async def __call__(self, command: str) -> str:
-        self.commands.append(command)
-        return self.output
-
-
-async def test_set_power_triggers_on_task(monkeypatch):
-    recorder = RecordingPowershell()
-    monkeypatch.setattr(RoomPowerService, "_run_powershell", recorder)
-
-    task_name = await RoomPowerService().set_power("on")
-
-    assert task_name == "Cauce_ON"
-    assert recorder.commands == ["Start-ScheduledTask -TaskName 'Cauce_ON'"]
-
-
-async def test_set_power_triggers_off_task(monkeypatch):
-    recorder = RecordingPowershell()
-    monkeypatch.setattr(RoomPowerService, "_run_powershell", recorder)
-
-    task_name = await RoomPowerService().set_power("off")
-
-    assert task_name == "Cauce_OFF"
-    assert recorder.commands == ["Start-ScheduledTask -TaskName 'Cauce_OFF'"]
-
-
-async def test_get_status_parses_last_run(monkeypatch):
-    recorder = RecordingPowershell(output="Ready\n0\n2026-10-26T10:47:00")
-    monkeypatch.setattr(RoomPowerService, "_run_powershell", recorder)
-
-    status = await RoomPowerService().get_status()
-
-    assert status.on.task_name == "Cauce_ON"
-    assert status.on.last_task_result == 0
-    assert status.on.succeeded is True
-    assert status.on.running is False
-    assert status.on.last_run_time is not None
-    assert status.on.last_run_time.year == 2026
-    assert status.off.last_run_time.year == 2026
-
-
-async def test_get_status_handles_never_run(monkeypatch):
-    # 267011 (0x41303): the task has never run.
-    recorder = RecordingPowershell(output="Ready\n267011\n0001-01-01T00:00:00")
-    monkeypatch.setattr(RoomPowerService, "_run_powershell", recorder)
-
-    status = await RoomPowerService().get_status()
-
-    assert status.on.last_task_result == 267011
-    assert status.on.last_run_time is None
-    assert status.on.succeeded is None
-    assert status.on.running is False
-
-
-async def test_get_status_detects_running(monkeypatch):
-    # State 'Running' is the source of truth for "running now".
-    recorder = RecordingPowershell(output="Running\n267009\n2026-10-26T11:04:00")
-    monkeypatch.setattr(RoomPowerService, "_run_powershell", recorder)
-
-    status = await RoomPowerService().get_status()
-
-    assert status.on.running is True
-    assert status.on.succeeded is False
-
-
-async def test_get_status_not_running_despite_stale_result(monkeypatch):
-    # LastTaskResult can stay at 267009 (0x41301) briefly after the
-    # task finished: only the State decides "running".
-    recorder = RecordingPowershell(output="Ready\n267009\n2026-10-26T11:05:00")
-    monkeypatch.setattr(RoomPowerService, "_run_powershell", recorder)
-
-    status = await RoomPowerService().get_status()
-
-    assert status.on.running is False
-    assert status.on.succeeded is False
-
-
-async def test_get_status_rejects_unexpected_output(monkeypatch):
-    recorder = RecordingPowershell(output="")
-    monkeypatch.setattr(RoomPowerService, "_run_powershell", recorder)
-
-    with pytest.raises(HostCommandError):
-        await RoomPowerService().get_status()

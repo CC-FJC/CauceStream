@@ -83,13 +83,6 @@ class PayloadTooLargeError(AppError):
     code = "payload_too_large"
 
 
-class HostCommandError(AppError):
-    """A host-side command (PowerShell / Task Scheduler) failed or timed out (502)."""
-
-    status_code = 502
-    code = "host_command_failed"
-
-
 def register_exception_handlers(app: FastAPI) -> None:
     """Register application-wide exception handlers on the FastAPI app."""
 

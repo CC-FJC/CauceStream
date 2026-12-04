@@ -13,8 +13,10 @@ import 'playback_state.dart';
 /// Envía heartbeats periódicos al servidor Cauce (protocolo de
 /// dispositivos, sin autenticación de usuario).
 ///
-/// El device_uid es el nombre del dispositivo tal como lo expone el SO,
-/// sin normalizar; va URL-encoded en la ruta. El device_state se deriva
+/// El device_uid es la identidad del equipo (nombre propio o
+/// modelo+sufijo de ANDROID_ID en Android; hostname en desktop; ver
+/// [DeviceIdentity]); va URL-encoded en la ruta. El device_state se
+/// deriva
 /// (en Android) del estado real de la PANTALLA (`isInteractive`): una
 /// app pausada porque una web externa está encima sigue `active`
 /// (pantalla y experiencia corriendo); solo pantalla apagada es

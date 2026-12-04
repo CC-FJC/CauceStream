@@ -1,20 +1,18 @@
-/// Modelos del endpoint TEMPORAL de encendido/apagado maestro de la
-/// sala (POST/GET /api/room/power).
+/// Modelos del Control Maestro de Sala (POST/GET /api/room/power).
 ///
-/// Reflejan los esquemas `RoomPowerAccepted`, `RoomTaskStatus` y
-/// `RoomPowerStatus` del backend (app/schemas/room.py). La semantica
-/// es clave: el 202 del POST solo confirma que la tarea programada de
-/// Windows fue DISPARADA; el resultado real (exito de la ultima
-/// ejecucion de cada tarea) se consulta con el GET. Ver
-/// backend/docs/room_power_temporal.md.
+/// Reflejan los esquemas `RoomPowerAccepted`, `MasterDeviceResult` y
+/// `RoomPowerStatus` del backend (app/schemas/room.py). La semantica:
+/// el 202 del POST confirma que el JOB fue lanzado (verifica antes el
+/// PIN del operador); el resultado real por dispositivo se consulta
+/// con el GET mientras el job corre. Ver backend/docs/room_master.md.
 library;
 
 /// Accion maestra sobre toda la sala.
 enum RoomPowerAction {
-  /// Encender: dispara la tarea programada Cauce_ON.
+  /// Encender todos los dispositivos del inventario.
   on,
 
-  /// Apagar: dispara la tarea programada Cauce_OFF.
+  /// Apagar todos los dispositivos del inventario.
   off;
 
   /// Valor que viaja en el cuerpo del POST: {"action": "on"|"off"}.
@@ -34,85 +32,114 @@ enum RoomPowerAction {
   }
 }
 
-/// Confirmacion del POST /room/power (202): la tarea programada fue
-/// disparada, no completada. `task_name` es el nombre de la tarea de
-/// Windows (Cauce_ON / Cauce_OFF).
+/// Confirmacion del POST /room/power (202): el job maestro fue
+/// aceptado y corre en segundo plano. NO significa que la sala este
+/// encendida/apagada: el progreso se consulta con el GET.
 class RoomPowerAccepted {
-  const RoomPowerAccepted({required this.action, required this.taskName});
+  const RoomPowerAccepted({
+    required this.jobId,
+    required this.action,
+    required this.total,
+  });
 
+  final String jobId;
   final RoomPowerAction action;
-  final String taskName;
+
+  /// Dispositivos del inventario sobre los que corre la orden.
+  final int total;
 
   factory RoomPowerAccepted.fromJson(Map<String, dynamic> json) =>
       RoomPowerAccepted(
+        jobId: json['job_id'] as String,
         action: RoomPowerAction.parse(json['action'] as String),
-        taskName: json['task_name'] as String,
+        total: (json['total'] as num).toInt(),
       );
 }
 
-/// Estado de una tarea programada (Cauce_ON o Cauce_OFF) segun el
-/// Programador de Tareas del servidor. Nada de esto se persiste en la
-/// BD: la fuente de verdad es el host.
-class RoomTaskStatus {
-  const RoomTaskStatus({
-    required this.taskName,
-    required this.running,
-    this.lastRunTime,
-    this.lastTaskResult,
-    this.succeeded,
+/// Resultado de la orden maestra sobre un dispositivo del informe.
+class MasterDeviceResult {
+  const MasterDeviceResult({
+    required this.deviceUid,
+    required this.name,
+    required this.method,
+    required this.executed,
+    required this.success,
+    required this.detail,
   });
 
-  final String taskName;
+  final String deviceUid;
+  final String name;
 
-  /// Hora local del servidor de la ultima ejecucion; null si la
-  /// tarea nunca ha corrido.
-  final DateTime? lastRunTime;
+  /// Controlador que corrio ("adb", "websocket", ...) o la causa del
+  /// fallo de ejecucion ("no_channel", "timeout", "deadline").
+  final String method;
+  final bool executed;
+  final bool success;
+  final String detail;
 
-  /// Codigo de resultado de la ultima ejecucion (0 = exito).
-  final int? lastTaskResult;
-
-  /// La tarea esta ejecutandose ahora mismo.
-  final bool running;
-
-  /// Exito de la ultima ejecucion; null = la tarea nunca ha corrido.
-  final bool? succeeded;
-
-  factory RoomTaskStatus.fromJson(Map<String, dynamic> json) => RoomTaskStatus(
-    taskName: json['task_name'] as String,
-    lastRunTime: json['last_run_time'] == null
-        ? null
-        : DateTime.parse(json['last_run_time'] as String),
-    lastTaskResult: (json['last_task_result'] as num?)?.toInt(),
-    running: json['running'] as bool? ?? false,
-    succeeded: json['succeeded'] as bool?,
-  );
-
-  /// Etiqueta corta para la UI del resultado de la ultima ejecucion.
-  String get resultLabel {
-    if (running) return 'Ejecutandose ahora';
-    final ok = succeeded;
-    if (ok == null) return 'Nunca ha corrido';
-    if (ok) return 'Ultima ejecucion exitosa';
-    return 'Ultima ejecucion fallida '
-        '(codigo ${lastTaskResult ?? 'desconocido'})';
-  }
+  factory MasterDeviceResult.fromJson(Map<String, dynamic> json) =>
+      MasterDeviceResult(
+        deviceUid: json['device_uid'] as String,
+        name: json['name'] as String,
+        method: json['method'] as String,
+        executed: json['executed'] as bool? ?? false,
+        success: json['success'] as bool? ?? false,
+        detail: json['detail'] as String? ?? '',
+      );
 }
 
-/// Estado combinado de las tareas de encendido y apagado
-/// (GET /room/power, 200).
+/// Estado del job maestro (GET /room/power, 200): en curso, ultimo
+/// terminado o "none" si nunca ha corrido (p. ej. tras reiniciar el
+/// backend: el job vive en memoria del servidor, no en la BD).
 class RoomPowerStatus {
-  const RoomPowerStatus({required this.on, required this.off});
+  const RoomPowerStatus({
+    required this.state,
+    this.action,
+    this.jobId,
+    this.total = 0,
+    this.succeeded = 0,
+    this.failed = 0,
+    this.results = const [],
+  });
 
-  final RoomTaskStatus on;
-  final RoomTaskStatus off;
+  /// "none" | "running" | "completed".
+  final String state;
+  final RoomPowerAction? action;
+  final String? jobId;
+  final int total;
+  final int succeeded;
+  final int failed;
+  final List<MasterDeviceResult> results;
+
+  bool get isRunning => state == 'running';
+  bool get isCompleted => state == 'completed';
 
   factory RoomPowerStatus.fromJson(Map<String, dynamic> json) =>
       RoomPowerStatus(
-        on: RoomTaskStatus.fromJson(json['on'] as Map<String, dynamic>),
-        off: RoomTaskStatus.fromJson(json['off'] as Map<String, dynamic>),
+        state: json['state'] as String,
+        action: json['action'] == null
+            ? null
+            : RoomPowerAction.parse(json['action'] as String),
+        jobId: json['job_id'] as String?,
+        total: (json['total'] as num?)?.toInt() ?? 0,
+        succeeded: (json['succeeded'] as num?)?.toInt() ?? 0,
+        failed: (json['failed'] as num?)?.toInt() ?? 0,
+        results: [
+          for (final item in (json['results'] as List<dynamic>? ?? []))
+            MasterDeviceResult.fromJson(item as Map<String, dynamic>),
+        ],
       );
 
-  /// Estado de la tarea correspondiente a una accion.
-  RoomTaskStatus taskFor(RoomPowerAction action) =>
-      action == RoomPowerAction.on ? on : off;
+  /// Mensaje resumen para la UI: cuenta de exitos y fallos con los
+  /// nombres de los dispositivos fallidos.
+  String get summaryLabel {
+    if (failed > 0) {
+      final failedNames = results
+          .where((r) => !r.success)
+          .map((r) => r.name)
+          .join(', ');
+      return '$succeeded de $total ok; fallo: $failedNames';
+    }
+    return 'Completado: $succeeded de $total dispositivos';
+  }
 }

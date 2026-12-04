@@ -13,7 +13,7 @@ Ported from CAUCE/Control/GoogleTv/google_tv_sala.py:
 
 All blocking work (subprocess, ping, sleeps, sockets) runs in threads:
 uvicorn on Windows uses WindowsSelectorEventLoop, which has no asyncio
-subprocess support (same constraint as room_power_service).
+subprocess support (same constraint as room_master_service).
 """
 
 from __future__ import annotations

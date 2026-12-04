@@ -3,9 +3,22 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-/// Resuelve el device_uid: el nombre del dispositivo tal como lo expone
-/// el sistema operativo, SIN normalizar (el servidor lo acepta tal cual,
-/// incluidos espacios; máximo 100 caracteres).
+/// Resuelve el device_uid del equipo: la identidad con la que el
+/// servidor lo registra (heartbeats, WS, asignaciones). NO es el
+/// nombre visible:
+///
+/// - Android: el canal nativo `getDeviceUid` devuelve el nombre
+///   configurado si existe y difiere del modelo de fabrica (tablets
+///   ya nombradas conservan su registro); si falta (Quest, TV boxes),
+///   `Build.MODEL` + sufijo de 6 hex de ANDROID_ID: unico por equipo
+///   y estable (sobrevive a reinstalaciones de la app; cambia solo
+///   con reset de fabrica o cambio de perfil de usuario).
+/// - Windows: COMPUTERNAME (u hostname). Renombrar el equipo cambia
+///   la identidad (re-registrar en el servidor).
+/// - Linux: hostname. Igual que Windows.
+///
+/// El nombre bonito lo pone el operador en el registro del servidor:
+/// renombrar ahi NO toca la identidad.
 class DeviceIdentity {
   DeviceIdentity._();
 
@@ -16,14 +29,19 @@ class DeviceIdentity {
 
   static Future<String> resolve() async {
     final name = await _rawName();
-    if (name.length > maxDeviceUidLength) {
-      debugPrint(
-        '[CAUCE] Nombre de dispositivo demasiado largo (${name.length} > '
-        '$maxDeviceUidLength); se trunca: "$name"',
-      );
-      return name.substring(0, maxDeviceUidLength);
-    }
-    return name;
+    return truncate(name);
+  }
+
+  /// Recorta al límite del backend (la identidad no puede crecer al
+  /// infinito con nombres largos de OEM).
+  @visibleForTesting
+  static String truncate(String name) {
+    if (name.length <= maxDeviceUidLength) return name;
+    debugPrint(
+      '[CAUCE] Nombre de dispositivo demasiado largo (${name.length} > '
+      '$maxDeviceUidLength); se trunca: "$name"',
+    );
+    return name.substring(0, maxDeviceUidLength);
   }
 
   static Future<String> _rawName() async {
@@ -35,18 +53,37 @@ class DeviceIdentity {
       return name.trim();
     }
     if (Platform.isAndroid) {
-      try {
-        final name = await _channel.invokeMethod<String>('getDeviceName');
-        if (name != null && name.trim().isNotEmpty) return name.trim();
-      } on PlatformException catch (e) {
-        debugPrint('[CAUCE] No se pudo leer el nombre Android: ${e.message}');
-      } on MissingPluginException {
-        // Canal no disponible (p. ej. en tests): se devuelve vacío y el
-        // heartbeat queda deshabilitado desde main.
-      }
-      return '';
+      return androidUid(_channel);
     }
     return Platform.localHostname.trim();
+  }
+
+  /// Camino Android, aislado para pruebas con el canal simulado.
+  ///
+  /// `getDeviceUid` es la identidad real (nombre propio o
+  /// modelo+sufijo). Fallback a `getDeviceName` si el canal viene de
+  /// un nativo viejo, y vacio (heartbeat deshabilitado desde main) si
+  /// el canal no esta disponible.
+  @visibleForTesting
+  static Future<String> androidUid(MethodChannel channel) async {
+    try {
+      final uid = await channel.invokeMethod<String>('getDeviceUid');
+      if (uid != null && uid.trim().isNotEmpty) return uid.trim();
+    } on PlatformException catch (e) {
+      debugPrint('[CAUCE] No se pudo leer la identidad Android: ${e.message}');
+    } on MissingPluginException {
+      // Metodo no implementado por un nativo viejo: fallback.
+    }
+    try {
+      final name = await channel.invokeMethod<String>('getDeviceName');
+      if (name != null && name.trim().isNotEmpty) return name.trim();
+    } on PlatformException catch (e) {
+      debugPrint('[CAUCE] No se pudo leer el nombre Android: ${e.message}');
+    } on MissingPluginException {
+      // Canal no disponible (p. ej. en tests): se devuelve vacío y el
+      // heartbeat queda deshabilitado desde main.
+    }
+    return '';
   }
 
   /// MAC de la interfaz de red activa, en formato AA:BB:CC:DD:EE:FF.

@@ -38,9 +38,9 @@ from app.core.config import get_settings
 from app.core.database import AsyncSessionLocal
 from app.core.device_auth import require_device_key, verify_device_key
 from app.core.exceptions import NotFoundError
-from app.power.base import DevicePowerController, PowerControllerRegistry
+from app.power.base import PowerControllerRegistry
+from app.power.executor import execute_power_action
 from app.power.samsung import SamsungControllerConfig, SamsungTvPowerController
-from app.power.websocket import WebSocketPowerController
 from app.power import is_samsung_type
 from app.core.ws import (
     WSC_INTERNAL_ERROR,
@@ -334,93 +334,29 @@ async def send_power_command(
     device = await service.get_device(device_uid)  # 404 through the global handler
     settings = get_settings()
 
-    controller = registry.for_device(device)
-    # Preferencia WS por capacidad: un dispositivo con controlador
-    # nativo de servidor (p. ej. ADB en google_tv) cuya app reportó en
-    # su heartbeat (payload.power_caps) poder ejecutar esta acción
-    # (Device Admin/Owner activo) prefiere su canal WebSocket vivo: no
-    # depende del paring/puerto ADB y el propio cliente confirma la
-    # ejecución. El controlador nativo queda como rescate dentro de la
-    # misma petición si el WS no entrega (canal roto a mitad).
-    rescue: DevicePowerController | None = None
-    ws_controller: WebSocketPowerController | None = None
-    action_capability = "can_standby" if payload.action == "off" else "can_wake"
-    reported_caps = (device.payload or {}).get("power_caps")
-    if (
-        not controller.requires_live_channel
-        and isinstance(reported_caps, dict)
-        and reported_caps.get(action_capability) is True
-        and connection_manager.has(device_uid)
-    ):
-        ws_controller = WebSocketPowerController()
-        rescue = controller
-        controller = ws_controller
-    if controller.requires_live_channel and not connection_manager.has(device_uid):
-        # El canal caído suele ser una ventana pasajera (el cliente
-        # reconecta solo en segundos tras un fallo de red). Esperamos
-        # acotadamente a que vuelva antes de declarar el 409: un blip
-        # no debe traducirse en "no funciona".
-        settings = get_settings()
-        channel_back = await connection_manager.wait_for_connection(
-            device_uid, timeout=settings.CAUCE_POWER_CHANNEL_WAIT_S
+    # Camino comun de ejecucion (preferencia WS, rescate nativo y
+    # timeouts): compartido con el Control Maestro de Sala.
+    execution = await execute_power_action(device, payload.action, registry)
+    if execution.error == "no_channel":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Device has no open WebSocket channel; power commands for this device type are delivered through it",
         )
-        if not channel_back:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Device has no open WebSocket channel; power commands for this device type are delivered through it",
-            )
-
-    try:
-        result = await asyncio.wait_for(
-            controller.turn_on(device) if payload.action == "on" else controller.turn_off(device),
-            timeout=settings.CAUCE_POWER_TOTAL_TIMEOUT_S,
-        )
-    except asyncio.TimeoutError:
+    if execution.error == "timeout":
         raise HTTPException(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT,
             detail=f"Power command '{payload.action}' timed out after {settings.CAUCE_POWER_TOTAL_TIMEOUT_S}s",
-        ) from None
-
-    # Rescate: la preferencia WS no entregó (canal roto a mitad de la
-    # petición). Se intenta el controlador nativo del tipo dentro de la
-    # misma llamada y se reporta el resultado del rescate con el
-    # contexto de ambos intentos.
-    if ws_controller is not None and not result.success and rescue is not None:
-        rescue_result = await asyncio.wait_for(
-            rescue.turn_on(device) if payload.action == "on" else rescue.turn_off(device),
-            timeout=settings.CAUCE_POWER_TOTAL_TIMEOUT_S,
         )
-        result = replace(
-            rescue_result,
-            detail=(
-                f"WS no entregó ({result.detail}); "
-                f"rescate {rescue_result.method}: {rescue_result.detail}"
-            ),
-        )
-        ws_controller = None
-
-    # command_id/delivered only make sense for the WebSocket delivery.
-    command_id = None
-    delivered = False
-    ws_used = ws_controller
-    if ws_used is None and isinstance(controller, WebSocketPowerController):
-        ws_used = controller
-    if ws_used is not None and result.method == ws_used.method:
-        command_id = ws_used.last_command_id
-        delivered = result.success
+    result = execution.result
 
     # Emparejamiento oportunista Samsung: si el comando abrio el
     # dialogo en pantalla (TV sin token guardado) y alguien lo acepto,
     # el evento de conexion trajo un token NUEVO. Se persiste para que
     # esa aceptacion no se pierda: el proximo encendio ya funciona.
-    granted = getattr(controller, "last_granted_token", None)
-    if (
-        granted
-        and isinstance(granted, str)
-        and (
-            device.power_token != granted
-            or device.power_pair_name != settings.CAUCE_SAMSUNG_PAIR_NAME
-        )
+    granted = execution.granted_token
+    if granted and (
+        device.power_token != granted
+        or device.power_pair_name != settings.CAUCE_SAMSUNG_PAIR_NAME
     ):
         await service.store_samsung_pair(
             device_uid, granted, settings.CAUCE_SAMSUNG_PAIR_NAME
@@ -437,8 +373,8 @@ async def send_power_command(
         executed=result.executed,
         success=result.success,
         detail=result.detail,
-        command_id=command_id,
-        delivered=delivered,
+        command_id=execution.command_id,
+        delivered=execution.delivered,
     )
 
 

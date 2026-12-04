@@ -88,6 +88,27 @@ class MainActivity : FlutterActivity() {
     private val adminComponent: ComponentName
         get() = ComponentName(this, CauceDeviceAdminReceiver::class.java)
 
+    /// Sufijo de identidad para equipos sin nombre propio: 6 hex de
+    /// ANDROID_ID. Si el SO no lo expone (raro), un sufijo aleatorio
+    /// persistido en la app: menos estable (muere al limpiar datos)
+    /// pero nunca colisiona por fabrica.
+    private fun stableSuffix(): String {
+        val androidId = Settings.Secure
+            .getString(contentResolver, Settings.Secure.ANDROID_ID)
+        if (!androidId.isNullOrEmpty()) {
+            return androidId.lowercase().takeLast(6)
+        }
+        val prefs = getSharedPreferences("cauce_identity", MODE_PRIVATE)
+        var stored = prefs.getString("uid_suffix", null)
+        if (stored.isNullOrEmpty()) {
+            stored = java.util.UUID.randomUUID().toString()
+                .replace("-", "")
+                .take(6)
+            prefs.edit().putString("uid_suffix", stored).apply()
+        }
+        return stored
+    }
+
     private fun devicePolicyManager(): DevicePolicyManager =
         getSystemService(DEVICE_POLICY_SERVICE) as DevicePolicyManager
 
@@ -105,6 +126,29 @@ class MainActivity : FlutterActivity() {
                             "device_name"
                         ) ?: Build.MODEL
                         result.success(name)
+                    }
+                    "getDeviceUid" -> {
+                        // Identidad UNICA y ESTABLE del equipo (el
+                        // device_uid con que el servidor lo registra).
+                        // El nombre configurado cuando existe y no es el
+                        // modelo de fabrica (asi las tablets ya nombradas
+                        // conservan su registro actual); si falta (Quest,
+                        // TV boxes: Horizon OS no expone "device_name")
+                        // el modelo + sufijo de 6 hex de ANDROID_ID.
+                        // El sufijo sobrevive a reinstalaciones de la
+                        // app (ANDROID_ID vive en el sistema, no en la
+                        // app); solo cambia con reset de fabrica o
+                        // cambio de perfil de usuario.
+                        val configured = Settings.Global
+                            .getString(contentResolver, "device_name")
+                            ?.trim()
+                        val uid =
+                            if (!configured.isNullOrEmpty() && configured != Build.MODEL) {
+                                configured
+                            } else {
+                                "${Build.MODEL}-${stableSuffix()}"
+                            }
+                        result.success(uid)
                     }
                     "getMacAddress" -> {
                         // MAC real de la interfaz activa para Wake-on-LAN

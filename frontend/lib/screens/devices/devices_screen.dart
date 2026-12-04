@@ -4,9 +4,10 @@
 /// operativo) provienen de GET /api/devices a traves de
 /// [DevicesController]. La busqueda (en vivo) y los filtros de estado
 /// y tipo aplican en memoria; las acciones por tarjeta todavia no
-/// estan conectadas a la API. El Control Maestro si usa el endpoint
-/// TEMPORAL POST/GET /api/room/power (ver
-/// backend/docs/room_power_temporal.md).
+/// estan conectadas a la API. El Control Maestro usa el endpoint
+/// maestro POST/GET /api/room/power (ver backend/docs/room_master.md):
+/// enciende/apaga todos los dispositivos del inventario verificando
+/// el PIN del operador.
 library;
 
 import 'package:flutter/material.dart';
@@ -96,91 +97,31 @@ class _DevicesScreenState extends State<DevicesScreen> {
     );
   }
 
-  /// Confirmacion antes de disparar la tarea maestra: afecta a toda
-  /// la sala, no a un dispositivo. Solo con `confirmed == true` se
-  /// envia el POST.
+  /// Confirmacion antes de disparar la orden maestra: afecta a toda
+  /// la sala, no a un dispositivo. El sheet pide el PIN del operador
+  /// (freno contra pulsaciones accidentales) y solo cierra con exito
+  /// cuando el servidor acepta la orden; los fallos quedan dentro.
   Future<void> _confirmRoomPower(RoomPowerAction action) async {
-    final isOn = action == RoomPowerAction.on;
-    // Se capturan ANTES del await: nada de context tras la pausa.
-    final room = context.read<RoomController>();
-    final confirmed = await showModalBottomSheet<bool>(
+    final deviceCount = context.read<DevicesController>().devices.length;
+    final fired = await showModalBottomSheet<bool>(
       context: context,
+      // Con el teclado abierto el sheet debe poder subir encima de
+      // el (isScrollControlled) y respetar los viewInsets.
+      isScrollControlled: true,
       backgroundColor: CauceColors.cream,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (sheetContext) => Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 48,
-              height: 48,
-              decoration: const BoxDecoration(
-                color: CauceColors.peachSurfaceContainer,
-                shape: BoxShape.circle,
-              ),
-              child: Icon(
-                isOn ? Icons.power_settings_new : Icons.power_off,
-                size: 28,
-                color: isOn ? CauceColors.success : CauceColors.error,
-              ),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              isOn ? 'ENCENDER SALA' : 'APAGAR SALA',
-              style: const TextStyle(
-                fontFamily: CauceTheme.displayFont,
-                fontSize: 20,
-                fontWeight: FontWeight.w700,
-                color: CauceColors.maroon,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              isOn
-                  ? 'Se disparara la tarea Cauce_ON en el servidor de la '
-                        'sala. El encendido real de todos los equipos tarda '
-                        'unos segundos; no es inmediato.'
-                  : 'Se disparara la tarea Cauce_OFF en el servidor de la '
-                        'sala. El apagado real de todos los equipos tarda '
-                        'unos segundos; no es inmediato.',
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontFamily: CauceTheme.bodyFont,
-                fontSize: 13,
-                height: 1.4,
-                color: CauceColors.peachOnSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: 16),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton(
-                onPressed: () => Navigator.of(sheetContext).pop(true),
-                style: FilledButton.styleFrom(
-                  backgroundColor: isOn
-                      ? CauceColors.success
-                      : CauceColors.error,
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: const StadiumBorder(),
-                ),
-                child: Text(isOn ? 'Encender sala' : 'Apagar sala'),
-              ),
-            ),
-            const SizedBox(height: 8),
-            TextButton(
-              onPressed: () => Navigator.of(sheetContext).pop(),
-              child: const Text('Cancelar'),
-            ),
-          ],
-        ),
+      builder: (_) => _MasterConfirmSheet(
+        action: action,
+        deviceCount: deviceCount,
       ),
     );
-    if (confirmed != true) return;
-    await room.setPower(action);
-    if (!mounted) return;
+    if (!mounted || fired != true) return;
+    // El job fue aceptado (202): se publica el mensaje del
+    // controlador; el progreso se sondea solo y la lista refleja el
+    // estado real de cada equipo via heartbeat.
+    final room = context.read<RoomController>();
     final message = room.message;
     if (message != null) {
       ScaffoldMessenger.of(
@@ -358,7 +299,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
                                                 }
                                               },
                                               onPower: _confirmRoomPower,
-                                              sending: room.isSending,
+                                              sending: room.isBusy,
                                               status: room.status,
                                             ),
                                       ),
@@ -578,12 +519,30 @@ class _MasterControlCard extends StatelessWidget {
   /// Dispara la confirmacion de la accion maestra correspondiente.
   final ValueChanged<RoomPowerAction> onPower;
 
-  /// true mientras viaja el POST /room/power: ambas acciones se
-  /// bloquean y muestran progreso (nada de estado optimista).
+  /// true mientras viaja el POST o corre el job maestro: ambas
+  /// acciones se bloquean y muestran progreso (nada de estado
+  /// optimista).
   final bool sending;
 
-  /// Ultimo estado conocido de las tareas Cauce_ON / Cauce_OFF.
+  /// Ultimo estado conocido del job maestro (en curso o terminado).
   final RoomPowerStatus? status;
+
+  /// Subtitulo de cada accion: si hay (o hubo) un job de esa accion,
+  /// su progreso o resumen; si no, la accion sobre el inventario.
+  String _subtitleFor(RoomPowerAction action) {
+    final job = status;
+    final verb = action == RoomPowerAction.on ? 'Activar' : 'Suspender';
+    if (job == null || job.action != action) {
+      return '$verb $deviceCount dispositivos';
+    }
+    if (job.isRunning) {
+      return 'Ejecutando: ${job.succeeded + job.failed} de ${job.total}';
+    }
+    if (job.failed > 0) {
+      return 'Ultima orden: ${job.succeeded} ok, ${job.failed} fallos';
+    }
+    return 'Ultima orden: ${job.succeeded} de ${job.total} ok';
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -673,9 +632,7 @@ class _MasterControlCard extends StatelessWidget {
                     color: CauceColors.teal,
                     icon: Icons.power_settings_new,
                     title: 'Encender Sala',
-                    subtitle:
-                        status?.taskFor(RoomPowerAction.on).resultLabel ??
-                        'Activar $deviceCount dispositivos',
+                    subtitle: _subtitleFor(RoomPowerAction.on),
                     busy: sending,
                     onTap: () => onPower(RoomPowerAction.on),
                   ),
@@ -684,9 +641,7 @@ class _MasterControlCard extends StatelessWidget {
                     color: CauceColors.maroon,
                     icon: Icons.power_off,
                     title: 'Apagar Sala',
-                    subtitle:
-                        status?.taskFor(RoomPowerAction.off).resultLabel ??
-                        'Suspender circuito',
+                    subtitle: _subtitleFor(RoomPowerAction.off),
                     busy: sending,
                     onTap: () => onPower(RoomPowerAction.off),
                   ),
@@ -1022,6 +977,173 @@ class _RoundIcon extends StatelessWidget {
         ],
       ),
       child: Icon(icon, size: 16, color: CauceColors.peachSecondary),
+    );
+  }
+}
+
+/// Confirmacion de la orden maestra con PIN del operador.
+///
+/// El PIN es el freno contra pulsaciones accidentales del boton
+/// maestro: el servidor lo verifica contra la cuenta y solo acepta la
+/// orden (202) si coincide. Los fallos (PIN incorrecto, orden ya en
+/// curso, red) quedan visibles dentro del sheet para reintentar sin
+/// cerrar; con exito el sheet hace pop(true) y la pantalla publica el
+/// mensaje del controlador.
+class _MasterConfirmSheet extends StatefulWidget {
+  const _MasterConfirmSheet({
+    required this.action,
+    required this.deviceCount,
+  });
+
+  final RoomPowerAction action;
+  final int deviceCount;
+
+  @override
+  State<_MasterConfirmSheet> createState() => _MasterConfirmSheetState();
+}
+
+class _MasterConfirmSheetState extends State<_MasterConfirmSheet> {
+  final _pinController = TextEditingController();
+
+  bool _sending = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _pinController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _fire() async {
+    if (_sending) return;
+    final pin = _pinController.text.trim();
+    if (!RegExp(r'^\d{4}$').hasMatch(pin)) {
+      setState(() => _error = 'Introduce tu PIN de 4 digitos.');
+      return;
+    }
+    setState(() {
+      _sending = true;
+      _error = null;
+    });
+    final room = context.read<RoomController>();
+    await room.setPower(widget.action, pin: pin);
+    if (!mounted) return;
+    if (room.phase == RoomPowerPhase.error) {
+      setState(() {
+        _sending = false;
+        _error = room.message;
+      });
+      return;
+    }
+    Navigator.of(context).pop(true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isOn = widget.action == RoomPowerAction.on;
+    // El teclado empuja el sheet: con isScrollControlled y este
+    // padding el contenido sube y queda sobre el teclado, nunca
+    // oculto bajo el. Scrollable para pantallas bajas.
+    return Padding(
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.of(context).viewInsets.bottom,
+      ),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(24, 16, 24, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: const BoxDecoration(
+                color: CauceColors.peachSurfaceContainer,
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                isOn ? Icons.power_settings_new : Icons.power_off,
+                size: 24,
+                color: isOn ? CauceColors.success : CauceColors.error,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              isOn ? 'ENCENDER SALA' : 'APAGAR SALA',
+              style: const TextStyle(
+                fontFamily: CauceTheme.displayFont,
+                fontSize: 20,
+                fontWeight: FontWeight.w700,
+                color: CauceColors.maroon,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '${widget.deviceCount} '
+              '${widget.deviceCount == 1 ? 'dispositivo' : 'dispositivos'} '
+              'de la sala; tarda unos segundos.',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontFamily: CauceTheme.bodyFont,
+                fontSize: 13,
+                height: 1.4,
+                color: CauceColors.peachOnSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _pinController,
+              keyboardType: TextInputType.number,
+              maxLength: 4,
+              obscureText: true,
+              autofocus: true,
+              enabled: !_sending,
+              decoration: const InputDecoration(
+                counterText: '',
+                labelText: 'Tu PIN de autorizacion',
+              ),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _error!,
+                style: const TextStyle(
+                  color: CauceColors.error,
+                  fontSize: 12,
+                ),
+              ),
+            ],
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                onPressed: _sending ? null : _fire,
+                style: FilledButton.styleFrom(
+                  backgroundColor:
+                      isOn ? CauceColors.success : CauceColors.error,
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  shape: const StadiumBorder(),
+                ),
+                child: _sending
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.5,
+                          color: Colors.white,
+                        ),
+                      )
+                    : Text(isOn ? 'Encender sala' : 'Apagar sala'),
+              ),
+            ),
+            const SizedBox(height: 4),
+            TextButton(
+              onPressed:
+                  _sending ? null : () => Navigator.of(context).pop(),
+              child: const Text('Cancelar'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

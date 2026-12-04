@@ -1,10 +1,11 @@
-/// Controlador del encendido/apagado maestro de la sala (endpoint
-/// TEMPORAL, ver backend/docs/room_power_temporal.md).
+/// Controlador del Control Maestro de Sala (encendido/apagado REAL de
+/// todos los dispositivos; ver backend/docs/room_master.md).
 ///
 /// Estado: idle (nunca/ultima accion terminada) -> enviando (POST en
-/// curso) -> aceptado (202: la tarea fue disparada, NO completada) o
-/// error (fallo clasificado). Nada de estado optimista: la fuente de
-/// verdad del resultado es el GET, expuesto en [status].
+/// curso) -> aceptado (202: el job corre en el servidor, NO completado)
+/// o error (fallo clasificado). Nada de estado optimista: la fuente de
+/// verdad del resultado es el GET, expuesto en [status]; mientras el
+/// job corre se sondea y [phase] queda en `running` hasta el final.
 library;
 
 import 'dart:async';
@@ -15,7 +16,7 @@ import '../core/network/api_exception.dart';
 import '../models/room_power.dart';
 import '../services/room_service.dart';
 
-enum RoomPowerPhase { idle, sending, accepted, error }
+enum RoomPowerPhase { idle, sending, accepted, running, error }
 
 class RoomController extends ChangeNotifier {
   RoomController({required RoomService service}) : _service = service;
@@ -25,48 +26,49 @@ class RoomController extends ChangeNotifier {
   RoomPowerPhase _phase = RoomPowerPhase.idle;
   RoomPowerPhase get phase => _phase;
 
-  /// Ultima accion confirmada por el servidor (202) o fallida.
+  /// Ultima accion aceptada por el servidor (202) o fallida.
   RoomPowerAction? _lastAction;
   RoomPowerAction? get lastAction => _lastAction;
 
-  /// Mensaje de la ultima transicion (aceptacion o error) para la UI.
+  /// Mensaje de la ultima transicion (aceptacion, resumen o error).
   String? _message;
   String? get message => _message;
 
-  /// Ultimo estado conocido de las tareas Cauce_ON / Cauce_OFF.
-  /// Se conserva el anterior si un refresco falla.
+  /// Ultimo estado conocido del job maestro. Se conserva el anterior
+  /// si un refresco falla.
   RoomPowerStatus? _status;
   RoomPowerStatus? get status => _status;
 
-  /// Mientras alguna tarea este corriendo se sondea el GET para que
-  /// la etiqueta "Ejecutandose ahora" desaparezca sola al terminar.
+  /// Mientras el job corre se sondea el GET para refrescar el informe
+  /// y detectar la completitud sin intervencion del operador.
   static const _pollInterval = Duration(seconds: 5);
   static const _maxPolls = 60; // Techo: 5 minutos de sondeo.
   Timer? _pollTimer;
   int _polls = 0;
 
-  bool get isSending => _phase == RoomPowerPhase.sending;
+  bool get isBusy =>
+      _phase == RoomPowerPhase.sending || _phase == RoomPowerPhase.running;
 
-  /// Dispara la tarea maestra de encendido/apagado. Nunca lanza: los
-  /// fallos se clasifican en [message] y [phase] (error).
+  /// Dispara la orden maestra de encendido/apagado con el PIN del
+  /// operador. Nunca lanza: los fallos (PIN incorrecto, orden en curso,
+  /// sin permiso, red) se clasifican en [message] y [phase] (error).
   ///
   /// Con 202 pasa a `accepted` con un mensaje de "orden enviada"
-  /// (nunca "sala encendida": el disparo no garantiza nada todavia) y
-  /// refresca [status] contra el GET para que la UI muestre la ultima
-  /// ejecucion de la tarea correspondiente.
-  Future<void> setPower(RoomPowerAction action) async {
-    if (isSending) return;
+  /// (nunca "sala encendida") y arranca el sondeo del GET: el job
+  /// puede tardar hasta ~2 minutos (ADB, WOL, esperas de arranque).
+  Future<void> setPower(RoomPowerAction action, {required String pin}) async {
+    if (isBusy) return;
     _phase = RoomPowerPhase.sending;
     _message = null;
     notifyListeners();
     try {
-      final accepted = await _service.setPower(action);
+      final accepted = await _service.setPower(action, pin: pin);
       _lastAction = action;
       _phase = RoomPowerPhase.accepted;
       _message =
-          'Orden enviada: tarea ${accepted.taskName} disparada. El '
-          '${action == RoomPowerAction.on ? 'encendido' : 'apagado'} real '
-          'de la sala tarda unos segundos.';
+          'Orden enviada: el ${action == RoomPowerAction.on ? 'encendido' : 'apagado'} '
+          'de ${accepted.total} dispositivos corre en el servidor. '
+          'Tarda unos segundos y se vera en la lista.';
       notifyListeners();
       await refreshStatus();
     } on ApiException catch (e) {
@@ -77,8 +79,8 @@ class RoomController extends ChangeNotifier {
     }
   }
 
-  /// Refresca el estado de las tareas. Nunca lanza; conserva el
-  /// ultimo estado conocido en fallo.
+  /// Refresca el progreso del job. Nunca lanza; conserva el ultimo
+  /// estado conocido en fallo.
   Future<void> refreshStatus() async {
     try {
       _status = await _service.getStatus();
@@ -86,18 +88,41 @@ class RoomController extends ChangeNotifier {
       // Intencionalmente silencioso: la UI sigue mostrando el ultimo
       // estado conocido; el proximo refresco reintenta.
     }
+    _syncPhaseWithStatus();
     _syncPolling();
     notifyListeners();
   }
 
-  /// Arranca o detiene el sondeo segun el ultimo estado conocido: si
-  /// alguna tarea corre, se consulta cada [_pollInterval] hasta que
-  /// termine (o hasta [_maxPolls] consultas, para no sondear para
-  /// siempre si el host queda inconsistente).
+  /// El informe manda sobre la fase local: mientras el job corre la
+  /// fase es `running` (venga de un 202 o de un refresco directo), y
+  /// al completarse se publica el resumen (exitos, fallos con nombres)
+  /// como mensaje final. Un job completado descubierto en idle (p.
+  /// ej. al abrir la app) NO publica mensaje: es historia vieja.
+  void _syncPhaseWithStatus() {
+    final status = _status;
+    if (status == null) return;
+    if (status.isRunning && _phase != RoomPowerPhase.sending) {
+      _phase = RoomPowerPhase.running;
+      return;
+    }
+    if (status.isCompleted &&
+        (_phase == RoomPowerPhase.accepted ||
+            _phase == RoomPowerPhase.running)) {
+      _phase = RoomPowerPhase.idle;
+      _message = status.failed > 0
+          ? 'Orden de sala terminada con fallos: ${status.summaryLabel}.'
+          : 'Orden completada: ${status.succeeded} de ${status.total} '
+              'dispositivos ${status.action == RoomPowerAction.on
+                  ? 'encendidos' : 'apagados'} correctamente.';
+    }
+  }
+
+  /// Arranca o detiene el sondeo segun el estado del job: si corre,
+  /// se consulta cada [_pollInterval] hasta que termine (o hasta
+  /// [_maxPolls] consultas, para no sondear para siempre).
   void _syncPolling() {
-    final anyRunning =
-        _status != null && (_status!.on.running || _status!.off.running);
-    if (anyRunning && _pollTimer == null) {
+    final running = _status?.isRunning ?? false;
+    if (running && _pollTimer == null) {
       _polls = 0;
       _pollTimer = Timer.periodic(_pollInterval, (_) async {
         _polls++;
@@ -107,7 +132,7 @@ class RoomController extends ChangeNotifier {
         }
         await refreshStatus();
       });
-    } else if (!anyRunning) {
+    } else if (!running) {
       _stopPolling();
     }
   }
@@ -124,10 +149,11 @@ class RoomController extends ChangeNotifier {
   }
 
   String _messageFor(ApiException e) {
-    if (e.statusCode == 502 && e.code == 'host_command_failed') {
-      return 'El servidor no pudo lanzar la tarea de Windows '
-          '(PowerShell o tarea programada caida). Verifica el servidor '
-          'de la sala y reintenta manualmente.';
+    if (e.statusCode == 400) {
+      return 'El PIN no coincide con tu cuenta. Reintenta.';
+    }
+    if (e.statusCode == 409) {
+      return 'Ya hay una orden maestra en curso; espera a que termine.';
     }
     if (e.isAuthError) {
       return 'No tienes permiso para controlar la sala.';

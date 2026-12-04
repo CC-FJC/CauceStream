@@ -18,7 +18,7 @@ from app.services.auth_service import AuthService
 from app.services.device_service import DeviceService
 from app.services.media_service import MediaService
 from app.services.role_service import RoleService
-from app.services.room_power_service import RoomPowerService
+from app.services.room_master_service import get_room_master_service
 from app.services.user_service import UserService
 
 
@@ -62,9 +62,8 @@ def get_activity_service(session: AsyncSession = Depends(get_session)) -> Activi
     return ActivityService(session)
 
 
-def get_room_power_service() -> RoomPowerService:
-    """Stateless: no session, the task history lives in Task Scheduler."""
-    return RoomPowerService()
+# Room master control: the singleton lives in the service module so the
+# job state survives the request that created it.
 
 
 def get_power_controller_registry() -> PowerControllerRegistry:

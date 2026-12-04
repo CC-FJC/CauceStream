@@ -92,12 +92,11 @@ class Settings(BaseSettings):
     # Maximum accepted upload size in MB.
     CAUCE_MEDIA_MAX_SIZE_MB: int = 200
 
-    # TEMPORAL room power (see backend/docs/room_power_temporal.md):
-    # names of the Windows Scheduled Tasks that turn the whole room on
-    # and off. Only used while the backend runs natively on the Windows
-    # server; replaced by the per-device master control later.
-    CAUCE_ROOM_ON_TASK: str = "Cauce_ON"
-    CAUCE_ROOM_OFF_TASK: str = "Cauce_OFF"
+    # Room master control (POST /api/room/power): global deadline of the
+    # whole fan-out and how many devices run their power action at once
+    # (each one can take up to CAUCE_POWER_TOTAL_TIMEOUT_S).
+    CAUCE_ROOM_MASTER_TIMEOUT_S: float = 150.0
+    CAUCE_ROOM_MASTER_CONCURRENCY: int = 4
 
     # Per-device power control executed BY THE SERVER against the IP the
     # device itself reports in its heartbeat (see app/power/). The backend
