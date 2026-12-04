@@ -274,6 +274,42 @@ Solo se registran **cambios** (heartbeats idÃ©nticos no generan historial): `d
 
 Nota sobre validaciÃ³n por tipo: el modelo registra `type` como texto libre y todavÃ­a no existe una correspondencia tipo â†’ esquema de payload, por lo que los atributos conocidos (`current_media`, `port`, `battery_level`, `is_charging`, `power_source`) se validan de forma universal. La modificaciÃ³n mÃ­nima futura para validar por tipo serÃ­a un registro `type â†’ schema` aplicado en `DeviceService.heartbeat` tras obtener el dispositivo.
 
+## Modulo: registro de actividad de la sala
+
+`GET /api/activity` (permiso `devices.view`) expone el registro operativo
+de la sala: los cambios relevantes de los dispositivos en orden
+cronologico inverso, con filtros y paginacion. Es una proyeccion de solo
+lectura de `device_events`: nunca crea eventos.
+
+- **Filtros**: `event_types` (lista separada por comas; vacio = el
+  conjunto por defecto del modulo: `device_state_changed`,
+  `status_changed`, `media_changed`), `device_uid`, `since`/`until`
+  (ISO 8601; los naive se interpretan como UTC), `limit` (1-100,
+  defecto 30) y `offset`.
+- **Respuesta**: `{"total": N, "events": [...]}`. `total` cuenta todos
+  los eventos que coinciden con los filtros (no solo la pagina). Cada
+  evento viene enriquecido (`device_name`, `previous_media_name` /
+  `new_media_name` para `media_changed`, `actor`): una pagina se
+  renderiza sin consultas adicionales.
+- **Ruido oculto**: el feed omite el `media_changed` de establecimiento
+  (`null -> "unknown"` del primer heartbeat sin medio); el historial
+  por dispositivo (`GET /api/devices/{uid}/events`) lo conserva.
+
+### Atribucion (actor)
+
+`device_events.actor` guarda el nombre visible del usuario que causo el
+evento (texto plano: sobrevive a la desactivacion del usuario). Los
+eventos originados por el dispositivo (heartbeats, barrido de offline,
+sondeo Samsung) lo llevan en NULL.
+
+El flujo de contenido queda registrado asi: `PUT /api/devices/{uid}/assignment`
+persiste `device_media_assignments.assigned_by` (el usuario
+autenticado); cuando el dispositivo confirma reproducir ese medio en su
+heartbeat, el `media_changed` resultante hereda ese actor. La tarjeta de
+"Contenido cambiado" muestra quien puso el contenido en pantalla. Si el
+dispositivo reporta un medio que no coincide con la asignacion vigente,
+el evento no lleva actor.
+
 ## MÃ³dulo: medios audiovisuales (RF-008, fase 1)
 
 CreaciÃ³n y gestiÃ³n de medios: imÃ¡genes y videos se cargan como archivo real (`multipart/form-data`) y se guardan en el disco del servidor; las URLs externas se registran con sus metadatos sin descargar nada. Los metadatos viven en PostgreSQL (`media`); los binarios en el directorio configurado. La asignaciÃ³n a dispositivos se describe en el mÃ³dulo siguiente; reproducciÃ³n y tiempo real quedan fuera.

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import 'app.dart';
+import 'controllers/activity_controller.dart';
 import 'controllers/connectivity_controller.dart';
 import 'controllers/devices_controller.dart';
 import 'controllers/media_library_controller.dart';
@@ -10,6 +11,7 @@ import 'controllers/users_controller.dart';
 import 'core/config/api_config.dart';
 import 'core/network/api_client.dart';
 import 'core/theme/cauce_theme.dart';
+import 'services/activity_service.dart';
 import 'services/assignment_service.dart';
 import 'services/auth_service.dart';
 import 'services/connectivity_service.dart';
@@ -61,6 +63,12 @@ Future<void> main() async {
     roleService: RoleService(client: apiClient),
   );
 
+  // Registro de actividad de la sala (pestana Actividad): eventos de
+  // pantallas y contenido con filtros y paginacion.
+  final activity = ActivityController(
+    service: ActivityService(client: apiClient),
+  );
+
   // Indicador LAN: sondeo del endpoint de salud del servidor activo
   // (local o Tailscale, segun ApiConfig).
   final connectivity = ConnectivityController(service: ConnectivityService());
@@ -82,6 +90,7 @@ Future<void> main() async {
         ChangeNotifierProvider.value(value: connectivity),
         ChangeNotifierProvider.value(value: room),
         ChangeNotifierProvider.value(value: users),
+        ChangeNotifierProvider.value(value: activity),
         ChangeNotifierProvider.value(value: servers),
       ],
       child: const CauceApp(),

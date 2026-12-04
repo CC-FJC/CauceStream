@@ -12,6 +12,7 @@ from app.core.exceptions import NotAuthenticatedError
 from app.models.user import User
 from app.power import get_power_registry
 from app.power.base import PowerControllerRegistry
+from app.services.activity_service import ActivityService
 from app.services.assignment_service import AssignmentService
 from app.services.auth_service import AuthService
 from app.services.device_service import DeviceService
@@ -55,6 +56,10 @@ def get_assignment_service(
     session: AsyncSession = Depends(get_session),
 ) -> AssignmentService:
     return AssignmentService(session)
+
+
+def get_activity_service(session: AsyncSession = Depends(get_session)) -> ActivityService:
+    return ActivityService(session)
 
 
 def get_room_power_service() -> RoomPowerService:

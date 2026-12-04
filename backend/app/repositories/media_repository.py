@@ -20,6 +20,16 @@ class MediaRepository:
     async def get_by_id(self, media_id: int) -> Media | None:
         return await self.session.get(Media, media_id)
 
+    async def names_by_ids(self, media_ids: list[int]) -> dict[int, str]:
+        """Media id -> name for a batch of ids, in one query. Ids
+        without a library row (deleted media) are simply absent."""
+        if not media_ids:
+            return {}
+        rows = await self.session.execute(
+            select(Media.id, Media.name).where(Media.id.in_(media_ids))
+        )
+        return {media_id: name for media_id, name in rows}
+
     async def list_all(self, limit: int, offset: int) -> list[Media]:
         result = await self.session.scalars(
             select(Media)

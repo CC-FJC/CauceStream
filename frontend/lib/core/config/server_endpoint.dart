@@ -83,14 +83,14 @@ class ServerEndpoint {
   /// Mensaje de error de la direccion para la UI, o null cuando es
   /// valida: evita try/catch en los formularios.
   static String? urlError(String raw) {
-    if (raw.trim().isEmpty) return 'Ingresa la direccion del servidor.';
+    if (raw.trim().isEmpty) return 'Ingresa la direccion de la ruta.';
     if (tryNormalizeUrl(raw) != null) return null;
     return 'La direccion no es valida (p. ej. 10.15.1.150:8000).';
   }
 
   /// Mensaje de error del nombre para la UI, o null cuando es valido.
   static String? nameError(String name) {
-    if (name.trim().isEmpty) return 'Ingresa un nombre para el servidor.';
+    if (name.trim().isEmpty) return 'Ingresa un nombre para la ruta.';
     return null;
   }
 }

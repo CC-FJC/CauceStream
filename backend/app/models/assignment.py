@@ -59,6 +59,11 @@ class DeviceMediaAssignment(Base):
         default=DISPLAY_WEBVIEW,
         server_default=DISPLAY_WEBVIEW,
     )
+    # Display name of the user who made this vigente assignment
+    # (denormalized: users are never deleted, but deactivation must
+    # not erase the attribution). Lets the heartbeat's `media_changed`
+    # confirmation credit the person who put the content on screen.
+    assigned_by: Mapped[str | None] = mapped_column(String(100), default=None)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

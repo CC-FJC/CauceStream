@@ -10,12 +10,14 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
 
+import 'package:cauce_stream/controllers/activity_controller.dart';
 import 'package:cauce_stream/controllers/devices_controller.dart';
 import 'package:cauce_stream/controllers/media_library_controller.dart';
 import 'package:cauce_stream/controllers/users_controller.dart';
 import 'package:cauce_stream/core/app_info.dart';
 import 'package:cauce_stream/core/network/api_client.dart';
 import 'package:cauce_stream/navigation/main_shell.dart';
+import 'package:cauce_stream/services/activity_service.dart';
 import 'package:cauce_stream/services/device_service.dart';
 import 'package:cauce_stream/services/media_service.dart';
 import 'package:cauce_stream/controllers/room_controller.dart';
@@ -31,18 +33,27 @@ void main() {
   testWidgets('el shell muestra la barra de navegacion y sondea el '
       'inventario', (tester) async {
     final requests = <http.Request>[];
-    // El inventario y la biblioteca responden vacios: el shell solo
-    // necesita que las pestanas puedan consultar sus controladores.
+    // El inventario y la biblioteca responden vacios; el registro de
+    // actividad (pestana montada desde el arranque) responde una
+    // pagina vacia valida. El shell solo necesita que las pestanas
+    // puedan consultar sus controladores.
     final apiClient = ApiClient(
       baseUrl: 'http://10.15.1.150:8000/api',
       client: MockClient((request) async {
         requests.add(request);
+        if (request.url.path == '/api/activity') {
+          return http.Response('{"total": 0, "events": []}', 200,
+              headers: {'content-type': 'application/json'});
+        }
         return http.Response('[]', 200,
             headers: {'content-type': 'application/json'});
       }),
     );
     final devices = DevicesController(
       service: DeviceService(client: apiClient),
+    );
+    final activity = ActivityController(
+      service: ActivityService(client: apiClient),
     );
     final mediaService = MediaService(client: apiClient);
     final mediaLibrary = MediaLibraryController(
@@ -70,6 +81,7 @@ void main() {
           ChangeNotifierProvider.value(value: devices),
           ChangeNotifierProvider.value(value: mediaLibrary),
           ChangeNotifierProvider.value(value: users),
+          ChangeNotifierProvider.value(value: activity),
         ],
         child: const MaterialApp(home: MainShell()),
       ),
@@ -123,11 +135,18 @@ void main() {
   testWidgets('admin: barra de 5 pestanas solo con iconos', (tester) async {
     final apiClient = ApiClient(
       baseUrl: 'http://10.15.1.150:8000/api',
-      client: MockClient((request) async => http.Response('[]', 200,
-          headers: {'content-type': 'application/json'})),
+      client: MockClient((request) async =>
+          request.url.path == '/api/activity'
+              ? http.Response('{"total": 0, "events": []}', 200,
+                  headers: {'content-type': 'application/json'})
+              : http.Response('[]', 200,
+                  headers: {'content-type': 'application/json'})),
     );
     final devices = DevicesController(
       service: DeviceService(client: apiClient),
+    );
+    final activity = ActivityController(
+      service: ActivityService(client: apiClient),
     );
     final mediaService = MediaService(client: apiClient);
     final mediaLibrary = MediaLibraryController(
@@ -161,6 +180,7 @@ void main() {
           // El modo admin monta la UI de control de sala, que consume
           // este controlador (oculto para el mediador).
           ChangeNotifierProvider.value(value: room),
+          ChangeNotifierProvider.value(value: activity),
         ],
         child: const MaterialApp(home: MainShell()),
       ),

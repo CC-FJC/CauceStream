@@ -108,6 +108,10 @@ class ApiConfig {
   static const String assignmentsPath = '/assignments';
   static const String mediaPath = '/media';
 
+  /// Registro de actividad de la sala: eventos relevantes de los
+  /// dispositivos (estado de pantalla, conectividad, contenido).
+  static const String activityPath = '/activity';
+
   /// Endpoint TEMPORAL de encendido/apagado maestro de la sala
   /// (/room/power). Ver backend/docs/room_power_temporal.md: se
   /// reemplazara por el control maestro individualizado.

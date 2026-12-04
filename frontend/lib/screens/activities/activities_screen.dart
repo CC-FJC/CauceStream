@@ -1,33 +1,47 @@
-/// Actividades y alertas (solo interfaz).
+/// Registro de actividad de la sala: filtros + tarjetas de eventos.
 ///
-/// Fase 1: composicion de actividades_y_alertas_cauce con datos
-/// estaticos. Sin consultas al backend ni gestion funcional de
-/// actividades.
+/// Consulta real al backend (GET /api/activity): eventos de pantallas
+/// (encendida / en espera / conectado / desconectado) y de contenido
+/// (la pantalla confirma reproducir otro medio, con el usuario que lo
+/// asigno). Sin panel de resumen: primero los filtros (categoria,
+/// dispositivo, rango de fecha) y luego el historial paginado.
 library;
 
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
+import '../../controllers/activity_controller.dart';
+import '../../controllers/devices_controller.dart';
 import '../../core/theme/cauce_colors.dart';
 import '../../core/theme/cauce_theme.dart';
-import '../../data/demo_data.dart';
+import '../../core/utils/date_labels.dart';
+import '../../models/activity_event.dart';
 import '../../widgets/cauce_headers.dart';
 import '../../widgets/organic_background.dart';
 
-class ActivitiesScreen extends StatelessWidget {
+class ActivitiesScreen extends StatefulWidget {
   const ActivitiesScreen({super.key});
 
-  void _notAvailable(BuildContext context) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text(
-          'El registro de actividades se consultara a la API en una fase posterior.',
-        ),
-      ),
-    );
+  @override
+  State<ActivitiesScreen> createState() => _ActivitiesScreenState();
+}
+
+class _ActivitiesScreenState extends State<ActivitiesScreen> {
+  @override
+  void initState() {
+    super.initState();
+    // El shell monta todas las pestanas desde el arranque: esta carga
+    // inicial ocurre una vez; despues el boton de refresco del
+    // registro y los cambios de filtro traen datos al dia.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      context.read<ActivityController>().refresh();
+      context.read<DevicesController>().ensureLoaded();
+    });
   }
 
   @override
   Widget build(BuildContext context) {
+    final activity = context.watch<ActivityController>();
     return Stack(
       children: [
         const ColoredBox(color: CauceColors.peachSurface),
@@ -45,19 +59,26 @@ class ActivitiesScreen extends StatelessWidget {
               onAvatarTap: () => Navigator.of(context).pushNamed('/profile'),
             ),
             Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const _SummaryCard(),
-                    const SizedBox(height: 16),
-                    const _SearchAndFilters(),
-                    const SizedBox(height: 16),
-                    _EventList(onAction: () => _notAvailable(context)),
-                    const SizedBox(height: 24),
-                    _LoadMoreButton(onAction: () => _notAvailable(context)),
-                  ],
+              child: RefreshIndicator(
+                onRefresh: () => activity.refresh(),
+                child: SingleChildScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _FiltersCard(activity: activity),
+                      const SizedBox(height: 16),
+                      switch (activity.status) {
+                        ActivityLoadStatus.loading => const _LoadingCard(),
+                        ActivityLoadStatus.error => _ErrorCard(
+                          message: activity.errorMessage,
+                          onRetry: activity.refresh,
+                        ),
+                        _ => _EventSection(activity: activity),
+                      },
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -68,272 +89,225 @@ class ActivitiesScreen extends StatelessWidget {
   }
 }
 
-class _SummaryCard extends StatelessWidget {
-  const _SummaryCard();
+// --- Filtros ---
+
+class _FiltersCard extends StatelessWidget {
+  const _FiltersCard({required this.activity});
+
+  final ActivityController activity;
+
+  static const _categoryFilters = [
+    ('Todos', ActivityFilter.all),
+    ('Pantallas', ActivityFilter.screens),
+    ('Contenido', ActivityFilter.content),
+  ];
+
+  static const _dateFilters = [
+    ('Hoy', ActivityDateRange.today),
+    ('7 dias', ActivityDateRange.week),
+    ('30 dias', ActivityDateRange.month),
+    ('Todo', ActivityDateRange.all),
+  ];
 
   @override
   Widget build(BuildContext context) {
+    final devices = context.watch<DevicesController>();
+    final selectedDevice = activity.deviceUid == null
+        ? null
+        : devices.devices
+              .where((d) => d.deviceUid == activity.deviceUid)
+              .firstOrNull;
+    final deviceLabel = selectedDevice?.name ?? activity.deviceUid ?? 'Todos';
+
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: CauceColors.peachSurfaceContainer,
+        color: CauceColors.peachSurfaceContainerLow,
         borderRadius: BorderRadius.circular(12),
         boxShadow: [
           BoxShadow(color: Colors.black.withValues(alpha: 0.04), blurRadius: 4),
         ],
       ),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Row(
+          // Dispositivo: el inventario del DevicesController compartido.
+          Row(
             children: [
-              Icon(
-                Icons.monitor_heart,
-                size: 20,
+              const Icon(
+                Icons.devices,
+                size: 18,
+                color: CauceColors.creamTertiary,
+              ),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'Dispositivo',
+                  style: TextStyle(
+                    fontFamily: CauceTheme.bodyFont,
+                    fontSize: 13,
+                    color: CauceColors.peachOnSurfaceVariant,
+                  ),
+                ),
+              ),
+              _DevicePicker(activity: activity, label: deviceLabel),
+            ],
+          ),
+          const SizedBox(height: 10),
+          _ChipRow(
+            options: _categoryFilters,
+            selected: activity.filter,
+            onSelected: (value) => activity.filter = value,
+          ),
+          const SizedBox(height: 6),
+          _ChipRow(
+            options: _dateFilters,
+            selected: activity.dateRange,
+            onSelected: (value) => activity.dateRange = value,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DevicePicker extends StatelessWidget {
+  const _DevicePicker({required this.activity, required this.label});
+
+  final ActivityController activity;
+  final String label;
+
+  /// Valor centinela de la opcion "Todos": un PopupMenuItem con value
+  /// null no puede (re)seleccionarse (Flutter lo interpreta como menu
+  /// cerrado sin seleccion y nunca llama a onSelected), asi que el
+  /// filtro "todos los dispositivos" viaja como cadena vacia y se
+  /// traduce a null al aplicarlo.
+  static const _allDevices = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final devices = context.watch<DevicesController>().devices;
+    return PopupMenuButton<String>(
+      initialValue: activity.deviceUid ?? _allDevices,
+      onSelected: (value) =>
+          activity.deviceUid = value == _allDevices ? null : value,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      constraints: const BoxConstraints(minWidth: 220),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: CauceColors.peachSurfaceContainer,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Row(
+          children: [
+            Text(
+              label,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontFamily: CauceTheme.bodyFont,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
                 color: CauceColors.creamPrimary,
               ),
-              SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'Actividad en Vivo de Sala',
-                  style: TextStyle(
-                    fontFamily: CauceTheme.displayFont,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                    color: CauceColors.peachOnSurface,
-                  ),
-                ),
-              ),
-              Text(
-                'Sincronizado 11:45 AM',
-                style: TextStyle(
-                  fontFamily: CauceTheme.bodyFont,
-                  fontSize: 12,
-                  color: CauceColors.creamTertiary,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: const [
-              Expanded(
-                child: _SummaryTile(
-                  icon: Icons.warning,
-                  iconBg: CauceColors.maroon,
-                  value: '2',
-                  label: 'Alertas Activas',
-                  background: CauceColors.peachErrorContainer,
-                  valueColor: Color(0xFF93000A),
-                  showPing: true,
-                ),
-              ),
-              SizedBox(width: 8),
-              Expanded(
-                child: _SummaryTile(
-                  icon: Icons.receipt_long,
-                  iconBg: CauceColors.darkTeal,
-                  value: '142',
-                  label: 'Eventos hoy',
-                  background: CauceColors.peachSecondaryContainer,
-                  valueColor: CauceColors.darkTeal,
-                  showPing: false,
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _SummaryTile extends StatelessWidget {
-  const _SummaryTile({
-    required this.icon,
-    required this.iconBg,
-    required this.value,
-    required this.label,
-    required this.background,
-    required this.valueColor,
-    required this.showPing,
-  });
-
-  final IconData icon;
-  final Color iconBg;
-  final String value;
-  final String label;
-  final Color background;
-  final Color valueColor;
-  final bool showPing;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: background.withValues(alpha: 0.6),
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 32,
-            height: 32,
-            decoration: BoxDecoration(color: iconBg, shape: BoxShape.circle),
-            child: Icon(icon, size: 18, color: Colors.white),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  value,
-                  style: TextStyle(
-                    fontFamily: CauceTheme.displayFont,
-                    fontSize: 20,
-                    fontWeight: FontWeight.w700,
-                    color: valueColor,
-                  ),
-                ),
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontFamily: CauceTheme.bodyFont,
-                    fontSize: 11,
-                    color: valueColor,
-                  ),
-                ),
-              ],
             ),
-          ),
-          if (showPing)
-            Container(
-              width: 7,
-              height: 7,
-              decoration: const BoxDecoration(
-                color: CauceColors.error,
-                shape: BoxShape.circle,
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _SearchAndFilters extends StatelessWidget {
-  const _SearchAndFilters();
-
-  static const _typeFilters = [
-    ('Todos', true),
-    ('VR', false),
-    ('AR', false),
-    ('Tactil', false),
-    ('Totem', false),
-    ('Proyector', false),
-    ('Audio', false),
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          children: [
-            const Icon(
-              Icons.devices,
-              size: 18,
-              color: CauceColors.creamTertiary,
-            ),
-            const SizedBox(width: 8),
-            const Expanded(
-              child: Text(
-                'Dispositivo: Todos',
-                style: TextStyle(
-                  fontFamily: CauceTheme.bodyFont,
-                  fontSize: 13,
-                  color: CauceColors.peachOnSurfaceVariant,
-                ),
-              ),
-            ),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
-                color: CauceColors.peachSurfaceContainerLow,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: const Row(
-                children: [
-                  Text(
-                    'Todos',
-                    style: TextStyle(
-                      fontFamily: CauceTheme.bodyFont,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: CauceColors.creamPrimary,
-                    ),
-                  ),
-                  Icon(Icons.expand_more, size: 16),
-                ],
-              ),
-            ),
+            const SizedBox(width: 4),
+            const Icon(Icons.expand_more, size: 16),
           ],
         ),
-        const SizedBox(height: 10),
-        SizedBox(
-          height: 34,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            itemCount: _typeFilters.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 6),
-            itemBuilder: (context, index) {
-              final (label, selected) = _typeFilters[index];
-              return Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 4,
-                ),
-                decoration: BoxDecoration(
-                  color: selected
-                      ? CauceColors.darkTeal
-                      : CauceColors.peachSurfaceContainer,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  label,
-                  style: TextStyle(
-                    fontFamily: CauceTheme.bodyFont,
-                    fontSize: 12,
-                    color: selected
-                        ? CauceColors.creamSecondaryFixed
-                        : CauceColors.peachOnSurfaceVariant,
-                  ),
-                ),
-              );
-            },
-          ),
+      ),
+      itemBuilder: (context) => [
+        const PopupMenuItem<String>(
+          value: _allDevices,
+          child: Text('Todos'),
         ),
+        for (final device in devices)
+          PopupMenuItem<String>(
+            value: device.deviceUid,
+            child: Text(
+              device.name,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontFamily: CauceTheme.bodyFont),
+            ),
+          ),
       ],
     );
   }
 }
 
-class _EventList extends StatelessWidget {
-  const _EventList({required this.onAction});
+class _ChipRow<T> extends StatelessWidget {
+  const _ChipRow({
+    required this.options,
+    required this.selected,
+    required this.onSelected,
+  });
 
-  final VoidCallback onAction;
+  final List<(String, T)> options;
+  final T selected;
+  final ValueChanged<T> onSelected;
 
   @override
   Widget build(BuildContext context) {
+    return SizedBox(
+      height: 34,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: options.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 6),
+        itemBuilder: (context, index) {
+          final (label, value) = options[index];
+          final isSelected = value == selected;
+          return InkWell(
+            onTap: () => onSelected(value),
+            borderRadius: BorderRadius.circular(999),
+            child: Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 10,
+                vertical: 4,
+              ),
+              decoration: BoxDecoration(
+                color: isSelected
+                    ? CauceColors.darkTeal
+                    : CauceColors.peachSurfaceContainer,
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Center(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontFamily: CauceTheme.bodyFont,
+                    fontSize: 12,
+                    color: isSelected
+                        ? CauceColors.creamSecondaryFixed
+                        : CauceColors.peachOnSurfaceVariant,
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+// --- Listado de eventos ---
+
+class _EventSection extends StatelessWidget {
+  const _EventSection({required this.activity});
+
+  final ActivityController activity;
+
+  @override
+  Widget build(BuildContext context) {
+    final events = activity.events;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Row(
           children: [
             const Text(
-              'Hoy',
+              'Registro de sala',
               style: TextStyle(
                 fontFamily: CauceTheme.displayFont,
                 fontSize: 16,
@@ -348,9 +322,9 @@ class _EventList extends StatelessWidget {
                 color: CauceColors.creamPrimary.withValues(alpha: 0.1),
                 borderRadius: BorderRadius.circular(999),
               ),
-              child: const Text(
-                '14 eventos recientes',
-                style: TextStyle(
+              child: Text(
+                '${activity.total} evento${activity.total == 1 ? '' : 's'}',
+                style: const TextStyle(
                   fontFamily: CauceTheme.bodyFont,
                   fontSize: 11,
                   fontWeight: FontWeight.w700,
@@ -359,34 +333,99 @@ class _EventList extends StatelessWidget {
               ),
             ),
             const Spacer(),
-            Text(
-              'Registro de sala',
-              style: TextStyle(
-                fontFamily: CauceTheme.bodyFont,
-                fontSize: 12,
-                color: CauceColors.creamTertiary,
+            if (activity.isRefreshing)
+              const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            else
+              IconButton(
+                tooltip: 'Refrescar',
+                onPressed: activity.refresh,
+                icon: const Icon(
+                  Icons.refresh,
+                  size: 20,
+                  color: CauceColors.creamTertiary,
+                ),
               ),
-            ),
           ],
         ),
+        if (activity.errorMessage != null) ...[
+          const SizedBox(height: 8),
+          _StaleBanner(message: activity.errorMessage!),
+        ],
         const SizedBox(height: 8),
-        for (final event in DemoData.activities) ...[
-          _EventCard(event: event, onAction: onAction),
-          const SizedBox(height: 10),
+        if (events.isEmpty)
+          const _EmptyCard()
+        else ...[
+          for (final event in events) ...[
+            _EventCard(event: event),
+            const SizedBox(height: 10),
+          ],
+          _LoadMoreButton(activity: activity),
         ],
       ],
     );
   }
 }
 
-class _EventCard extends StatelessWidget {
-  const _EventCard({required this.event, required this.onAction});
+/// Error con datos previos: la lista se conserva pero se anota el
+/// fallo del ultimo sondeo.
+class _StaleBanner extends StatelessWidget {
+  const _StaleBanner({required this.message});
 
-  final DemoActivity event;
-  final VoidCallback onAction;
+  final String message;
 
   @override
   Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: CauceColors.peachErrorContainer.withValues(alpha: 0.5),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.wifi_off, size: 16, color: CauceColors.maroon),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              message,
+              style: const TextStyle(
+                fontFamily: CauceTheme.bodyFont,
+                fontSize: 12,
+                color: CauceColors.maroon,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EventCard extends StatelessWidget {
+  const _EventCard({required this.event});
+
+  final ActivityEvent event;
+
+  Color get _accent {
+    if (event.isMediaChange) return CauceColors.creamPrimary;
+    if (event.isStatusChange) {
+      return event.newValue == 'online'
+          ? CauceColors.darkTeal
+          : CauceColors.maroon;
+    }
+    // Estado de pantalla: encendida (teal) o en espera (ambar).
+    return event.newValue == 'idle' ? CauceColors.alert : CauceColors.darkTeal;
+  }
+
+  Color get _iconBackground => _accent.withValues(alpha: 0.12);
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -396,31 +435,26 @@ class _EventCard extends StatelessWidget {
           BoxShadow(color: Colors.black.withValues(alpha: 0.04), blurRadius: 4),
         ],
       ),
-      child: Stack(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Positioned.fill(
-            child: Row(children: [Container(width: 6, color: event.accent)]),
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: _iconBackground,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(event.icon, size: 20, color: _accent),
           ),
-          Padding(
-            padding: const EdgeInsets.only(left: 12),
+          const SizedBox(width: 10),
+          Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(
-                      width: 36,
-                      height: 36,
-                      decoration: BoxDecoration(
-                        color: event.isAlert
-                            ? CauceColors.peachErrorContainer
-                            : CauceColors.peachSurfaceContainerLow,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Icon(event.icon, size: 20, color: event.accent),
-                    ),
-                    const SizedBox(width: 10),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -432,13 +466,11 @@ class _EventCard extends StatelessWidget {
                               fontFamily: CauceTheme.displayFont,
                               fontSize: 15,
                               fontWeight: FontWeight.w600,
-                              color: event.isAlert
-                                  ? CauceColors.maroon
-                                  : CauceColors.peachOnSurface,
+                              color: CauceColors.peachOnSurface,
                             ),
                           ),
                           Text(
-                            event.subtitle,
+                            event.deviceName,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               fontFamily: CauceTheme.bodyFont,
@@ -453,60 +485,62 @@ class _EventCard extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
                         Text(
-                          event.time,
+                          _timeLabel(event.createdAt, now),
                           style: TextStyle(
                             fontFamily: CauceTheme.bodyFont,
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
-                            color: event.accent,
+                            color: _accent,
                           ),
                         ),
                         Text(
-                          event.relativeTime,
+                          event.relativeTime(now),
                           style: TextStyle(
                             fontFamily: CauceTheme.bodyFont,
                             fontSize: 10,
-                            color: CauceColors.peachOnSurfaceVariant.withValues(
-                              alpha: 0.7,
-                            ),
+                            color: CauceColors.peachOnSurfaceVariant
+                                .withValues(alpha: 0.7),
                           ),
                         ),
                       ],
                     ),
                   ],
                 ),
-                const SizedBox(height: 6),
-                Text(
-                  event.description,
-                  style: const TextStyle(
-                    fontFamily: CauceTheme.bodyFont,
-                    fontSize: 13,
-                    height: 1.4,
-                    color: CauceColors.peachOnSurface,
-                  ),
-                ),
-                if (event.tagLabel != null) ...[
+                if (event.isMediaChange) ...[
                   const SizedBox(height: 6),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 3,
+                  Text(
+                    _contentDescription(),
+                    style: const TextStyle(
+                      fontFamily: CauceTheme.bodyFont,
+                      fontSize: 13,
+                      height: 1.4,
+                      color: CauceColors.peachOnSurface,
                     ),
-                    decoration: BoxDecoration(
-                      color: CauceColors.peachErrorContainer.withValues(
-                        alpha: 0.5,
+                  ),
+                ],
+                if (event.actor != null) ...[
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.person_outline,
+                        size: 14,
+                        color: CauceColors.peachOnSurfaceVariant,
                       ),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Text(
-                      event.tagLabel!,
-                      style: TextStyle(
-                        fontFamily: CauceTheme.bodyFont,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: event.accent,
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: Text(
+                          'Asignado por ${event.actor}',
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontFamily: CauceTheme.bodyFont,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: CauceColors.peachOnSurfaceVariant,
+                          ),
+                        ),
                       ),
-                    ),
+                    ],
                   ),
                 ],
               ],
@@ -516,19 +550,44 @@ class _EventCard extends StatelessWidget {
       ),
     );
   }
+
+  /// Hora local del evento: `14:05` el mismo dia; fecha corta antes.
+  String _timeLabel(DateTime createdAt, DateTime now) {
+    final local = createdAt.toLocal();
+    final today = DateTime(now.year, now.month, now.day);
+    if (!local.isBefore(today)) {
+      String two(int n) => n.toString().padLeft(2, '0');
+      return '${two(local.hour)}:${two(local.minute)}';
+    }
+    return shortLocalDate(local);
+  }
+
+  String _contentDescription() {
+    final current = event.currentMediaLabel;
+    final previous = event.previousMediaLabel;
+    if (current == null) {
+      return previous == null
+          ? 'La pantalla dejo de reportar contenido.'
+          : 'Dejo de reportar contenido (antes: $previous).';
+    }
+    return previous == null
+        ? 'Ahora reproduce: $current'
+        : 'Ahora reproduce: $current (antes: $previous)';
+  }
 }
 
 class _LoadMoreButton extends StatelessWidget {
-  const _LoadMoreButton({required this.onAction});
+  const _LoadMoreButton({required this.activity});
 
-  final VoidCallback onAction;
+  final ActivityController activity;
 
   @override
   Widget build(BuildContext context) {
+    final remaining = activity.total - activity.events.length;
     return Column(
       children: [
         OutlinedButton.icon(
-          onPressed: onAction,
+          onPressed: activity.isRefreshing ? null : activity.loadMore,
           style: OutlinedButton.styleFrom(
             backgroundColor: CauceColors.peachSurfaceContainer,
             foregroundColor: CauceColors.peachOnSurface,
@@ -540,19 +599,27 @@ class _LoadMoreButton extends StatelessWidget {
               borderRadius: BorderRadius.circular(12),
             ),
           ),
-          icon: const Icon(
-            Icons.history,
-            size: 20,
-            color: CauceColors.creamPrimary,
-          ),
-          label: const Text(
-            'Cargar eventos anteriores (136 restantes)',
-            style: TextStyle(fontFamily: CauceTheme.bodyFont, fontSize: 14),
+          icon: activity.isRefreshing
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(
+                  Icons.history,
+                  size: 20,
+                  color: CauceColors.creamPrimary,
+                ),
+          label: Text(
+            'Cargar eventos anteriores ($remaining restante'
+            '${remaining == 1 ? '' : 's'})',
+            style: const TextStyle(fontFamily: CauceTheme.bodyFont, fontSize: 14),
           ),
         ),
         const SizedBox(height: 8),
         Text(
-          'Mostrando 6 registros del historial de sala (fase 1: demostracion)',
+          'Mostrando ${activity.events.length} de ${activity.total} '
+          'registros',
           textAlign: TextAlign.center,
           style: TextStyle(
             fontFamily: CauceTheme.bodyFont,
@@ -561,6 +628,123 @@ class _LoadMoreButton extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+// --- Estados ---
+
+class _LoadingCard extends StatelessWidget {
+  const _LoadingCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(32),
+      decoration: BoxDecoration(
+        color: CauceColors.peachSurfaceContainerLow,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: const Center(
+        child: CircularProgressIndicator(),
+      ),
+    );
+  }
+}
+
+class _EmptyCard extends StatelessWidget {
+  const _EmptyCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: CauceColors.peachSurfaceContainerLow,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        children: [
+          const Icon(
+            Icons.event_note_outlined,
+            size: 36,
+            color: CauceColors.creamTertiary,
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'Sin eventos en el registro',
+            style: TextStyle(
+              fontFamily: CauceTheme.displayFont,
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+              color: CauceColors.peachOnSurface,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'No hay actividad que coincida con estos filtros.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontFamily: CauceTheme.bodyFont,
+              fontSize: 12,
+              color: CauceColors.peachOnSurfaceVariant.withValues(alpha: 0.8),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ErrorCard extends StatelessWidget {
+  const _ErrorCard({required this.message, required this.onRetry});
+
+  final String? message;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: CauceColors.peachSurfaceContainerLow,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        children: [
+          const Icon(
+            Icons.wifi_off,
+            size: 36,
+            color: CauceColors.maroon,
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'No se pudo cargar el registro',
+            style: TextStyle(
+              fontFamily: CauceTheme.displayFont,
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+              color: CauceColors.peachOnSurface,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            message ?? 'El servidor Cauce no responde.',
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontFamily: CauceTheme.bodyFont,
+              fontSize: 12,
+              color: CauceColors.peachOnSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: onRetry,
+            icon: const Icon(Icons.refresh, size: 18),
+            label: const Text('Reintentar'),
+          ),
+        ],
+      ),
     );
   }
 }

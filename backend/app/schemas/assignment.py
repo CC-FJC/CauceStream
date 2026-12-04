@@ -42,6 +42,9 @@ class AssignmentRead(BaseModel):
     # Reproduction surface chosen at assignment time ('url' media).
     display_mode: DisplayMode
     revision: int = Field(ge=1)
+    # Display name of the user who made this vigente assignment
+    # (NULL for service-internal calls with no user behind them).
+    assigned_by: str | None = None
     created_at: datetime
     updated_at: datetime
 

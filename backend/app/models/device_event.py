@@ -38,6 +38,11 @@ class DeviceEvent(Base):
     event_type: Mapped[str] = mapped_column(String(50))
     previous_value: Mapped[str | None] = mapped_column(Text, default=None)
     new_value: Mapped[str | None] = mapped_column(Text, default=None)
+    # Display name of the user who caused the event (admin-originated
+    # events only). Denormalized text: it survives user deactivation
+    # and reads without a join. Device-originated events (heartbeats,
+    # offline sweep, Samsung probe) keep it NULL.
+    actor: Mapped[str | None] = mapped_column(String(100), default=None)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

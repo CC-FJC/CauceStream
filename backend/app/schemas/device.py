@@ -299,4 +299,7 @@ class DeviceEventRead(BaseModel):
     event_type: str
     previous_value: str | None
     new_value: str | None
+    # User who caused the event (admin-originated events); None for
+    # device-originated ones (heartbeats, offline sweep).
+    actor: str | None = None
     created_at: datetime

@@ -37,8 +37,16 @@ class AssignmentService:
         device_uid: str,
         media_id: int,
         display_mode: str = DISPLAY_WEBVIEW,
+        actor: str | None = None,
     ) -> AssignmentSetResult:
         """Assign a media to a device as the single vigente assignment.
+
+        `actor` is the display name of the user who made the change
+        (the authenticated user of the request). It is stored on the
+        vigente row so the heartbeat's `media_changed` confirmation can
+        credit the person who put the content on screen; NULL keeps the
+        previous attribution only in internal/service calls without a
+        user behind them.
 
         Reassigning UPDATES the existing row (unique device_id) and
         increments its per-device revision, instead of creating
@@ -83,6 +91,7 @@ class AssignmentService:
                 sync_status=sync_status,
                 revision=1,
                 display_mode=display_mode,
+                assigned_by=actor,
             )
             try:
                 async with self.session.begin_nested():
@@ -96,11 +105,13 @@ class AssignmentService:
                 existing.sync_status = sync_status
                 existing.display_mode = display_mode
                 existing.revision += 1
+                existing.assigned_by = actor
         else:
             existing.media_id = media_id
             existing.sync_status = sync_status
             existing.display_mode = display_mode
             existing.revision += 1
+            existing.assigned_by = actor
 
         await self.session.commit()
         row = await self.assignments.get_with_details(device.id)
@@ -130,6 +141,7 @@ class AssignmentService:
             sync_status=assignment.sync_status,
             display_mode=assignment.display_mode,
             revision=assignment.revision,
+            assigned_by=assignment.assigned_by,
             created_at=assignment.created_at,
             updated_at=assignment.updated_at,
         )

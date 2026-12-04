@@ -3,6 +3,7 @@
 from fastapi import APIRouter
 
 from app.api.routes import (
+    activity,
     assignments,
     auth,
     devices,
@@ -22,3 +23,4 @@ api_router.include_router(devices.router)
 api_router.include_router(media.router)
 api_router.include_router(assignments.router)
 api_router.include_router(room.router)
+api_router.include_router(activity.router)

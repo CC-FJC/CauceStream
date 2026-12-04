@@ -205,22 +205,22 @@ class DeviceService:
             )
 
         new_ip = str(payload.ip_address)
-        changes: list[tuple[str, str | None, str | None]] = []
+        changes: list[tuple[str, str | None, str | None, str | None]] = []
 
         # A valid heartbeat proves connectivity: the server decides status.
         if device.status != "online":
-            changes.append((EVENT_STATUS_CHANGED, device.status, "online"))
+            changes.append((EVENT_STATUS_CHANGED, device.status, "online", None))
             device.status = "online"
 
         if device.ip_address != new_ip:
-            changes.append((EVENT_IP_CHANGED, device.ip_address, new_ip))
+            changes.append((EVENT_IP_CHANGED, device.ip_address, new_ip, None))
             device.ip_address = new_ip
 
         # The MAC is a general field like the IP: only a reported MAC
         # updates it; absence keeps the previous value (needed for
         # server-side Wake-on-LAN power-on).
         if payload.mac_address is not None and device.mac_address != payload.mac_address:
-            changes.append((EVENT_MAC_CHANGED, device.mac_address, payload.mac_address))
+            changes.append((EVENT_MAC_CHANGED, device.mac_address, payload.mac_address, None))
             device.mac_address = payload.mac_address
 
         # The port is a device-specific attribute: only a reported port
@@ -231,6 +231,7 @@ class DeviceService:
                 EVENT_PORT_CHANGED,
                 str(device.port) if device.port is not None else None,
                 str(reported_port),
+                None,
             ))
             device.port = reported_port
 
@@ -239,6 +240,7 @@ class DeviceService:
                 EVENT_DEVICE_STATE_CHANGED,
                 device.device_state,
                 payload.device_state,
+                None,
             ))
             device.device_state = payload.device_state
 
@@ -250,17 +252,24 @@ class DeviceService:
         # retired `current_application`, if a legacy client still sends
         # it, is never interpreted as media.
         reported_media = normalize_reported_media(payload.payload.current_media)
+        # The vigente assignment is loaded BEFORE the media change so a
+        # `media_changed` event can be attributed: when the device
+        # confirms playing exactly the assigned media, the actor is
+        # the user who made that assignment.
+        assignment = await self.assignments.get_by_device_id(device.id)
         if device.current_media != reported_media:
             changes.append((
                 EVENT_MEDIA_CHANGED,
                 device.current_media,
                 reported_media,
+                assignment.assigned_by
+                if assignment is not None and reported_media == str(assignment.media_id)
+                else None,
             ))
             device.current_media = reported_media
 
         # Sync state of the vigente assignment (if any) is recomputed
         # inside the same transaction as the current_media update.
-        assignment = await self.assignments.get_by_device_id(device.id)
         if assignment is not None:
             sync_status = compute_sync_status(reported_media, assignment.media_id)
             if assignment.sync_status != sync_status:
@@ -280,8 +289,8 @@ class DeviceService:
         # Always refresh last_seen, even when nothing else changed.
         device.last_seen = utc_now()
 
-        for event_type, previous, new in changes:
-            await self._add_event(device.id, event_type, previous, new)
+        for event_type, previous, new, event_actor in changes:
+            await self._add_event(device.id, event_type, previous, new, actor=event_actor)
         await self.session.commit()
         return await self.devices.get_by_uid(device_uid)
 
@@ -417,7 +426,12 @@ class DeviceService:
         return device
 
     async def _add_event(
-        self, device_id: int, event_type: str, previous: str | None, new: str | None
+        self,
+        device_id: int,
+        event_type: str,
+        previous: str | None,
+        new: str | None,
+        actor: str | None = None,
     ) -> None:
         self.session.add(
             DeviceEvent(
@@ -425,6 +439,7 @@ class DeviceService:
                 event_type=event_type,
                 previous_value=previous,
                 new_value=new,
+                actor=actor,
             )
         )
         await self.session.flush()

@@ -1,13 +1,16 @@
-/// Modal de servidores de Cauce: directorio de pares Nombre -> URL.
+/// Modal de conexion con el servidor Cauce: rutas Nombre -> URL.
 ///
-/// Lista los pares registrados en el dispositivo con una pastilla de
-/// estado EN VIVO (la misma informacion que el badge LAN) encima de
-/// la lista, para ver al conmutar si el destino responde. Cada par
-/// se activa al tocarlo; editar y eliminar viven en el menu
-/// desplegable de la fila, y eliminar exige confirmar el PIN de una
-/// cuenta real (verificado contra el backend, sin cambios en el).
-/// Toda la gestion del directorio es local ([ServerDirectory]). Se
-/// abre desde la pastilla [LanBadge] del login y de los encabezados.
+/// No son servidores distintos sino rutas de conexion al MISMO
+/// servidor Cauce por redes diferentes (red de la sala, Tailscale,
+/// tunel...). Lista las rutas registradas en el dispositivo con una
+/// pastilla de estado EN VIVO (la misma informacion que el badge
+/// LAN) al pie, encima del boton de alta, para ver al conmutar si el
+/// destino responde. Cada ruta se usa al tocarla; editar y eliminar
+/// viven en el menu desplegable de la fila, y eliminar exige
+/// confirmar el PIN de una cuenta real (verificado contra el
+/// backend, sin cambios en el). Toda la gestion del directorio es
+/// local ([ServerDirectory]). Se abre desde la pastilla [LanBadge]
+/// del login y de los encabezados.
 library;
 
 import 'package:flutter/material.dart';
@@ -115,7 +118,7 @@ class _ServerDirectorySheetState extends State<ServerDirectorySheet> {
       return;
     }
     if (widget.directory.hasName(rawName, excludeId: _editing?.id)) {
-      setState(() => _formError = 'Ya existe un servidor con ese nombre.');
+      setState(() => _formError = 'Ya existe una ruta con ese nombre.');
       return;
     }
 
@@ -141,8 +144,8 @@ class _ServerDirectorySheetState extends State<ServerDirectorySheet> {
     });
     _snack(
       wasEditing
-          ? 'Servidor $rawName actualizado.'
-          : 'Servidor $rawName agregado.',
+          ? 'Ruta $rawName actualizada.'
+          : 'Ruta $rawName agregada.',
     );
   }
 
@@ -154,14 +157,14 @@ class _ServerDirectorySheetState extends State<ServerDirectorySheet> {
       return;
     }
     if (!mounted) return;
-    _snack('Servidor activo: ${endpoint.name}.');
+    _snack('Ruta activa: ${endpoint.name}.');
   }
 
   /// Eliminar exige confirmacion con el PIN de una cuenta real:
   /// la pastilla en vivo avisa si el servidor activo no responde.
   Future<void> _delete(ServerEndpoint endpoint) async {
     if (endpoint.id == widget.directory.activeId) {
-      _snack('Activa otro servidor antes de eliminar este.');
+      _snack('Activa otra ruta antes de eliminar esta.');
       return;
     }
     final session = widget.session;
@@ -185,12 +188,12 @@ class _ServerDirectorySheetState extends State<ServerDirectorySheet> {
       return;
     }
     if (!mounted) return;
-    _snack('Servidor ${endpoint.name} eliminado.');
+    _snack('Ruta ${endpoint.name} eliminada.');
   }
 
   String get _title {
-    if (_mode == _Mode.list) return 'SERVIDORES DE CAUCE';
-    return _mode == _Mode.edit ? 'EDITAR SERVIDOR' : 'NUEVO SERVIDOR';
+    if (_mode == _Mode.list) return 'RUTAS DE CONEXIÓN';
+    return _mode == _Mode.edit ? 'EDITAR RUTA' : 'NUEVA RUTA';
   }
 
   @override
@@ -204,40 +207,37 @@ class _ServerDirectorySheetState extends State<ServerDirectorySheet> {
         return AlertDialog(
           backgroundColor: CauceColors.cream,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          title: SizedBox(
-            width: double.maxFinite,
-            child: Row(
-              children: [
-                IconButton(
+          // X en la esquina superior izquierda y titulo debajo, con
+          // todo el ancho disponible: el titulo deja de competir por
+          // espacio con la X y la pastilla.
+          title: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Align(
+                alignment: Alignment.centerLeft,
+                child: IconButton(
                   tooltip: 'Cerrar',
                   onPressed: () => Navigator.of(context).pop(),
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
                   icon: const Icon(
                     Icons.close,
                     size: 22,
                     color: CauceColors.maroon,
                   ),
                 ),
-                Expanded(
-                  child: Text(
-                    _title,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      fontFamily: CauceTheme.displayFont,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700,
-                      color: CauceColors.maroon,
-                    ),
-                  ),
+              ),
+              Text(
+                _title,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontFamily: CauceTheme.displayFont,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                  color: CauceColors.maroon,
                 ),
-                // Estado del servidor activo en vivo: al conmutar de
-                // par se ve en el acto si el destino responde. En el
-                // formulario no aplica.
-                if (!editing)
-                  const ServerStatusPill()
-                else
-                  const SizedBox(width: 48),
-              ],
-            ),
+              ),
+            ],
           ),
           content: editing ? _formContent() : _listContent(),
           actions: editing
@@ -258,13 +258,26 @@ class _ServerDirectorySheetState extends State<ServerDirectorySheet> {
                   ),
                 ]
               : [
-                  FilledButton.icon(
-                    onPressed: _startAdd,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: CauceColors.orange,
+                  // Estado del servidor activo en vivo, al pie y
+                  // centrado, justo encima del boton de alta: al
+                  // conmutar de ruta se ve en el acto si el destino
+                  // responde.
+                  SizedBox(
+                    width: double.maxFinite,
+                    child: Column(
+                      children: [
+                        const ServerStatusPill(),
+                        const SizedBox(height: 12),
+                        FilledButton.icon(
+                          onPressed: _startAdd,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: CauceColors.orange,
+                          ),
+                          icon: const Icon(Icons.add, size: 18),
+                          label: const Text('Añadir ruta'),
+                        ),
+                      ],
                     ),
-                    icon: const Icon(Icons.add, size: 18),
-                    label: const Text('Añadir servidor'),
                   ),
                 ],
         );
@@ -283,8 +296,8 @@ class _ServerDirectorySheetState extends State<ServerDirectorySheet> {
             const Padding(
               padding: EdgeInsets.only(bottom: 12),
               child: Text(
-                'Toca un servidor para activarlo; la pastilla muestra '
-                'en vivo si el activo responde.',
+                'Todas las rutas llevan al mismo servidor Cauce. Toca '
+                'una para usarla; la pastilla indica en vivo si responde.',
                 style: TextStyle(
                   fontFamily: CauceTheme.bodyFont,
                   fontSize: 11,
@@ -343,7 +356,7 @@ class _ServerDirectorySheetState extends State<ServerDirectorySheet> {
                   ),
                 ),
                 Tooltip(
-                  message: active ? 'Servidor activo' : 'Activar',
+                  message: active ? 'Ruta en uso' : 'Usar esta ruta',
                   child: Icon(
                     active ? Icons.check_circle : Icons.circle_outlined,
                     size: 18,
@@ -547,7 +560,7 @@ class _PinConfirmDialogState extends State<_PinConfirmDialog> {
       backgroundColor: CauceColors.cream,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       title: const Text(
-        'ELIMINAR SERVIDOR',
+        'ELIMINAR RUTA',
         textAlign: TextAlign.center,
         style: TextStyle(
           fontFamily: CauceTheme.displayFont,

@@ -172,10 +172,10 @@ class ServerDirectory extends ChangeNotifier {
   }) async {
     final cleanName = _cleanName(name);
     if (cleanName.isEmpty) {
-      throw const FormatException('Ingresa un nombre para el servidor.');
+      throw const FormatException('Ingresa un nombre para la ruta.');
     }
     if (hasName(cleanName)) {
-      throw FormatException('Ya existe un servidor llamado "$cleanName".');
+      throw FormatException('Ya existe una ruta llamada "$cleanName".');
     }
     final endpoint = ServerEndpoint(
       id: _newId(),
@@ -193,16 +193,16 @@ class ServerDirectory extends ChangeNotifier {
   Future<void> edit(String id, {String? name, String? url}) async {
     final index = _endpoints.indexWhere((e) => e.id == id);
     if (index == -1) {
-      throw StateError('Ese servidor ya no existe en el directorio.');
+      throw StateError('Esa ruta ya no existe en el directorio.');
     }
     var updated = _endpoints[index];
     if (name != null) {
       final cleanName = _cleanName(name);
       if (cleanName.isEmpty) {
-        throw const FormatException('Ingresa un nombre para el servidor.');
+        throw const FormatException('Ingresa un nombre para la ruta.');
       }
       if (hasName(cleanName, excludeId: id)) {
-        throw FormatException('Ya existe un servidor llamado "$cleanName".');
+        throw FormatException('Ya existe una ruta llamada "$cleanName".');
       }
       updated = updated.copyWith(name: cleanName);
     }
@@ -224,7 +224,7 @@ class ServerDirectory extends ChangeNotifier {
   /// siempre una ruta al servidor).
   Future<void> remove(String id) async {
     if (id == _activeId) {
-      throw StateError('Activa otro servidor antes de eliminar este.');
+      throw StateError('Activa otra ruta antes de eliminar esta.');
     }
     final before = _endpoints.length;
     _endpoints = _endpoints.where((e) => e.id != id).toList();
@@ -238,7 +238,7 @@ class ServerDirectory extends ChangeNotifier {
   Future<void> activate(String id) async {
     final endpoint = _endpoints.where((e) => e.id == id).firstOrNull;
     if (endpoint == null) {
-      throw StateError('Ese servidor ya no existe en el directorio.');
+      throw StateError('Esa ruta ya no existe en el directorio.');
     }
     if (_activeId == id) return;
     _activeId = id;
