@@ -1,10 +1,11 @@
-/// Registro de actividad de la sala: filtros + tarjetas de eventos.
+/// Registro de actividad de la sala: barra de filtros + tarjetas.
 ///
 /// Consulta real al backend (GET /api/activity): eventos de pantallas
 /// (encendida / en espera / conectado / desconectado) y de contenido
 /// (la pantalla confirma reproducir otro medio, con el usuario que lo
-/// asigno). Sin panel de resumen: primero los filtros (categoria,
-/// dispositivo, rango de fecha) y luego el historial paginado.
+/// asigno). Barra [CauceFilterBar]: busqueda en vivo sobre el texto de
+/// los eventos cargados y panel de filtros (dispositivo, categoria,
+/// rango de fecha); la recarga es el pull / scroll-arriba.
 library;
 
 import 'package:flutter/material.dart';
@@ -16,8 +17,27 @@ import '../../core/theme/cauce_colors.dart';
 import '../../core/theme/cauce_theme.dart';
 import '../../core/utils/date_labels.dart';
 import '../../models/activity_event.dart';
+import '../../widgets/cauce_filter_bar.dart';
 import '../../widgets/cauce_headers.dart';
 import '../../widgets/organic_background.dart';
+
+/// Coincidencia de texto de un evento con la busqueda en vivo:
+/// dispositivo, tipo, valores, medios y actor, tal como se ven en la
+/// tarjeta.
+bool _eventMatchesQuery(ActivityEvent event, String query) {
+  final parts = [
+    event.deviceName,
+    event.deviceUid,
+    event.eventType,
+    event.title,
+    event.previousValue,
+    event.newValue,
+    event.previousMediaName,
+    event.newMediaName,
+    event.actor,
+  ];
+  return parts.any((part) => part?.toLowerCase().contains(query) ?? false);
+}
 
 class ActivitiesScreen extends StatefulWidget {
   const ActivitiesScreen({super.key});
@@ -27,16 +47,102 @@ class ActivitiesScreen extends StatefulWidget {
 }
 
 class _ActivitiesScreenState extends State<ActivitiesScreen> {
+  /// Busqueda en vivo sobre el texto de los eventos cargados (la
+  /// duena de la letra es [CauceFilterBar]).
+  String _query = '';
+
   @override
   void initState() {
     super.initState();
     // El shell monta todas las pestanas desde el arranque: esta carga
-    // inicial ocurre una vez; despues el boton de refresco del
-    // registro y los cambios de filtro traen datos al dia.
+    // inicial ocurre una vez; despues el pull-to-refresh y los cambios
+    // de filtro traen datos al dia.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       context.read<ActivityController>().refresh();
       context.read<DevicesController>().ensureLoaded();
     });
+  }
+
+  /// Panel de filtros de la seccion: dispositivo (picker existente),
+  /// categoria y rango de fecha; las opciones aplican en vivo.
+  Future<void> _openFilters(ActivityController activity) async {
+    final devices = context.read<DevicesController>().devices;
+    await showCauceFilterSheet(
+      context,
+      children: (rebuild) {
+        final selectedDevice = activity.deviceUid == null
+            ? null
+            : devices
+                  .where((d) => d.deviceUid == activity.deviceUid)
+                  .firstOrNull;
+        return [
+          Row(
+          children: [
+            const Icon(
+              Icons.devices,
+              size: 18,
+              color: CauceColors.peachOnSurfaceVariant,
+            ),
+            const SizedBox(width: 8),
+            const Expanded(
+              child: Text(
+                'DISPOSITIVO',
+                style: TextStyle(
+                  fontFamily: CauceTheme.bodyFont,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.6,
+                  color: CauceColors.darkTeal,
+                ),
+              ),
+            ),
+            _DevicePicker(
+              activity: activity,
+              label: selectedDevice?.name ?? activity.deviceUid ?? 'Todos',
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        CauceFilterGroup<ActivityFilter>(
+          title: 'CATEGORIA',
+          choices: [
+            CauceFilterChoice(ActivityFilter.all, 'Todos'),
+            CauceFilterChoice(ActivityFilter.screens, 'Pantallas'),
+            CauceFilterChoice(ActivityFilter.content, 'Contenido'),
+          ],
+          selected: activity.filter,
+          onSelected: (value) {
+            activity.filter = value;
+            rebuild();
+          },
+        ),
+        const SizedBox(height: 16),
+        CauceFilterGroup<ActivityDateRange>(
+          title: 'FECHA',
+          choices: [
+            CauceFilterChoice(ActivityDateRange.today, 'Hoy'),
+            CauceFilterChoice(ActivityDateRange.week, '7 dias'),
+            CauceFilterChoice(ActivityDateRange.month, '30 dias'),
+            CauceFilterChoice(ActivityDateRange.all, 'Todo'),
+          ],
+          selected: activity.dateRange,
+          onSelected: (value) {
+            activity.dateRange = value;
+            rebuild();
+          },
+        ),
+        ];
+      },
+    );
+  }
+
+  /// Nombre legible del dispositivo filtrado para la capsula resumen.
+  String _deviceLabel(ActivityController activity) {
+    final devices = context.read<DevicesController>().devices;
+    for (final d in devices) {
+      if (d.deviceUid == activity.deviceUid) return d.name;
+    }
+    return activity.deviceUid ?? '';
   }
 
   @override
@@ -67,7 +173,39 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      _FiltersCard(activity: activity),
+                      CauceFilterBar(
+                        query: _query,
+                        searchHint: 'Buscar en el registro de sala...',
+                        onQueryChanged: (value) =>
+                            setState(() => _query = value),
+                        onOpenFilters: () => _openFilters(activity),
+                        activeFilters: [
+                          if (activity.deviceUid != null)
+                            CauceActiveFilter(
+                              label: _deviceLabel(activity),
+                              onRemove: () => activity.deviceUid = null,
+                            ),
+                          if (activity.filter != ActivityFilter.all)
+                            CauceActiveFilter(
+                              label: activity.filter == ActivityFilter.screens
+                                  ? 'Pantallas'
+                                  : 'Contenido',
+                              onRemove: () =>
+                                  activity.filter = ActivityFilter.all,
+                            ),
+                          if (activity.dateRange != ActivityDateRange.all)
+                            CauceActiveFilter(
+                              label: switch (activity.dateRange) {
+                                ActivityDateRange.today => 'Hoy',
+                                ActivityDateRange.week => '7 dias',
+                                ActivityDateRange.month => '30 dias',
+                                ActivityDateRange.all => '',
+                              },
+                              onRemove: () =>
+                                  activity.dateRange = ActivityDateRange.all,
+                            ),
+                        ],
+                      ),
                       const SizedBox(height: 16),
                       switch (activity.status) {
                         ActivityLoadStatus.loading => const _LoadingCard(),
@@ -75,7 +213,10 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
                           message: activity.errorMessage,
                           onRetry: activity.refresh,
                         ),
-                        _ => _EventSection(activity: activity),
+                        _ => _EventSection(
+                          activity: activity,
+                          query: _query.trim().toLowerCase(),
+                        ),
                       },
                     ],
                   ),
@@ -85,88 +226,6 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
           ],
         ),
       ],
-    );
-  }
-}
-
-// --- Filtros ---
-
-class _FiltersCard extends StatelessWidget {
-  const _FiltersCard({required this.activity});
-
-  final ActivityController activity;
-
-  static const _categoryFilters = [
-    ('Todos', ActivityFilter.all),
-    ('Pantallas', ActivityFilter.screens),
-    ('Contenido', ActivityFilter.content),
-  ];
-
-  static const _dateFilters = [
-    ('Hoy', ActivityDateRange.today),
-    ('7 dias', ActivityDateRange.week),
-    ('30 dias', ActivityDateRange.month),
-    ('Todo', ActivityDateRange.all),
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    final devices = context.watch<DevicesController>();
-    final selectedDevice = activity.deviceUid == null
-        ? null
-        : devices.devices
-              .where((d) => d.deviceUid == activity.deviceUid)
-              .firstOrNull;
-    final deviceLabel = selectedDevice?.name ?? activity.deviceUid ?? 'Todos';
-
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: CauceColors.peachSurfaceContainerLow,
-        borderRadius: BorderRadius.circular(12),
-        boxShadow: [
-          BoxShadow(color: Colors.black.withValues(alpha: 0.04), blurRadius: 4),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // Dispositivo: el inventario del DevicesController compartido.
-          Row(
-            children: [
-              const Icon(
-                Icons.devices,
-                size: 18,
-                color: CauceColors.creamTertiary,
-              ),
-              const SizedBox(width: 8),
-              const Expanded(
-                child: Text(
-                  'Dispositivo',
-                  style: TextStyle(
-                    fontFamily: CauceTheme.bodyFont,
-                    fontSize: 13,
-                    color: CauceColors.peachOnSurfaceVariant,
-                  ),
-                ),
-              ),
-              _DevicePicker(activity: activity, label: deviceLabel),
-            ],
-          ),
-          const SizedBox(height: 10),
-          _ChipRow(
-            options: _categoryFilters,
-            selected: activity.filter,
-            onSelected: (value) => activity.filter = value,
-          ),
-          const SizedBox(height: 6),
-          _ChipRow(
-            options: _dateFilters,
-            selected: activity.dateRange,
-            onSelected: (value) => activity.dateRange = value,
-          ),
-        ],
-      ),
     );
   }
 }
@@ -235,72 +294,23 @@ class _DevicePicker extends StatelessWidget {
   }
 }
 
-class _ChipRow<T> extends StatelessWidget {
-  const _ChipRow({
-    required this.options,
-    required this.selected,
-    required this.onSelected,
-  });
-
-  final List<(String, T)> options;
-  final T selected;
-  final ValueChanged<T> onSelected;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      height: 34,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        itemCount: options.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 6),
-        itemBuilder: (context, index) {
-          final (label, value) = options[index];
-          final isSelected = value == selected;
-          return InkWell(
-            onTap: () => onSelected(value),
-            borderRadius: BorderRadius.circular(999),
-            child: Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 10,
-                vertical: 4,
-              ),
-              decoration: BoxDecoration(
-                color: isSelected
-                    ? CauceColors.darkTeal
-                    : CauceColors.peachSurfaceContainer,
-                borderRadius: BorderRadius.circular(999),
-              ),
-              child: Center(
-                child: Text(
-                  label,
-                  style: TextStyle(
-                    fontFamily: CauceTheme.bodyFont,
-                    fontSize: 12,
-                    color: isSelected
-                        ? CauceColors.creamSecondaryFixed
-                        : CauceColors.peachOnSurfaceVariant,
-                  ),
-                ),
-              ),
-            ),
-          );
-        },
-      ),
-    );
-  }
-}
-
 // --- Listado de eventos ---
 
 class _EventSection extends StatelessWidget {
-  const _EventSection({required this.activity});
+  const _EventSection({required this.activity, this.query = ''});
 
   final ActivityController activity;
 
+  /// Busqueda en vivo: filtra el texto de los eventos ya cargados.
+  final String query;
+
   @override
   Widget build(BuildContext context) {
-    final events = activity.events;
+    final events = query.isEmpty
+        ? activity.events
+        : activity.events
+              .where((event) => _eventMatchesQuery(event, query))
+              .toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -333,22 +343,6 @@ class _EventSection extends StatelessWidget {
               ),
             ),
             const Spacer(),
-            if (activity.isRefreshing)
-              const SizedBox(
-                width: 16,
-                height: 16,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            else
-              IconButton(
-                tooltip: 'Refrescar',
-                onPressed: activity.refresh,
-                icon: const Icon(
-                  Icons.refresh,
-                  size: 20,
-                  color: CauceColors.creamTertiary,
-                ),
-              ),
           ],
         ),
         if (activity.errorMessage != null) ...[
@@ -357,7 +351,11 @@ class _EventSection extends StatelessWidget {
         ],
         const SizedBox(height: 8),
         if (events.isEmpty)
-          const _EmptyCard()
+          _EmptyCard(
+            message: query.isEmpty
+                ? null
+                : 'Ningun evento coincide con la busqueda.',
+          )
         else ...[
           for (final event in events) ...[
             _EventCard(event: event),
@@ -653,7 +651,11 @@ class _LoadingCard extends StatelessWidget {
 }
 
 class _EmptyCard extends StatelessWidget {
-  const _EmptyCard();
+  const _EmptyCard({this.message});
+
+  /// Mensaje alternativo (p. ej. sin coincidencias de busqueda);
+  /// null = vacio por defecto del registro.
+  final String? message;
 
   @override
   Widget build(BuildContext context) {
@@ -671,9 +673,9 @@ class _EmptyCard extends StatelessWidget {
             color: CauceColors.creamTertiary,
           ),
           const SizedBox(height: 8),
-          const Text(
-            'Sin eventos en el registro',
-            style: TextStyle(
+          Text(
+            message ?? 'Sin eventos en el registro',
+            style: const TextStyle(
               fontFamily: CauceTheme.displayFont,
               fontSize: 15,
               fontWeight: FontWeight.w600,

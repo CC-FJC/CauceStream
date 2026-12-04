@@ -142,7 +142,7 @@ void main() {
 
     await _openSheet(tester, _host(directory));
 
-    expect(find.text('RUTAS DE CONEXIÓN'), findsOneWidget);
+    expect(find.text('RUTAS DE CONEXION'), findsOneWidget);
     expect(find.byTooltip('Cerrar'), findsOneWidget);
     // Pastilla en vivo del header (sin ConnectivityController en el
     // harness: estado neutro, pero presente). El badge detras del
@@ -160,13 +160,13 @@ void main() {
     final directory = await _directory();
 
     await _openSheet(tester, _host(directory));
-    expect(find.text('RUTAS DE CONEXIÓN'), findsOneWidget);
+    expect(find.text('RUTAS DE CONEXION'), findsOneWidget);
 
     await tester.tap(find.byTooltip('Cerrar'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(find.text('RUTAS DE CONEXIÓN'), findsNothing);
+    expect(find.text('RUTAS DE CONEXION'), findsNothing);
   });
 
   testWidgets('alta de un servidor desde el modal: normaliza y persiste',
@@ -186,7 +186,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
 
     // De vuelta en la lista, con la URL ya normalizada.
-    expect(find.text('RUTAS DE CONEXIÓN'), findsOneWidget);
+    expect(find.text('RUTAS DE CONEXION'), findsOneWidget);
     expect(find.text('Respaldo'), findsOneWidget);
     expect(find.text('http://10.0.0.9:8000'), findsOneWidget);
     expect(
@@ -351,6 +351,6 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(find.text('RUTAS DE CONEXIÓN'), findsNothing);
+    expect(find.text('RUTAS DE CONEXION'), findsNothing);
   });
 }

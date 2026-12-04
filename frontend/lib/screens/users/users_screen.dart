@@ -26,6 +26,7 @@ import '../../core/theme/cauce_theme.dart';
 import '../../core/utils/date_labels.dart';
 import '../../models/role.dart';
 import '../../models/user.dart';
+import '../../widgets/cauce_filter_bar.dart';
 import '../../widgets/cauce_headers.dart';
 import '../../widgets/organic_background.dart';
 
@@ -37,9 +38,10 @@ class UsersScreen extends StatefulWidget {
 }
 
 class _UsersScreenState extends State<UsersScreen> {
-  final _searchController = TextEditingController();
+  /// Busqueda en vivo (la duena de la letra es [CauceFilterBar]).
+  String _query = '';
 
-  /// Rol seleccionado en las capsulas de filtro; null = todos.
+  /// Rol seleccionado en el panel de filtros; null = todos.
   String? _roleFilter;
 
   /// Cuando es false, la lista y los contadores de las capsulas
@@ -56,12 +58,11 @@ class _UsersScreenState extends State<UsersScreen> {
 
   @override
   void dispose() {
-    _searchController.dispose();
     super.dispose();
   }
 
   List<User> _filtered(List<User> users) {
-    final query = _searchController.text.trim().toLowerCase();
+    final query = _query.trim().toLowerCase();
     Iterable<User> out = users;
     if (!_showInactive) {
       out = out.where((u) => u.isActive);
@@ -87,6 +88,58 @@ class _UsersScreenState extends State<UsersScreen> {
   List<User> _visibleUsers(List<User> users) {
     if (_showInactive) return users;
     return users.where((u) => u.isActive).toList();
+  }
+
+  /// Panel de filtros de la seccion: rol (con conteos sobre lo
+  /// visible segun el conmutador) y visibilidad de inactivos.
+  Future<void> _openFilters() async {
+    final controller = context.read<UsersController>();
+    await showCauceFilterSheet(
+      context,
+      children: (rebuild) {
+        // Recalculado en cada rebuild del panel: con los inactivos
+        // ocultos, los conteos de rol cuentan solo lo visible.
+        final visible = _visibleUsers(controller.users);
+        return [
+          CauceFilterGroup<String?>(
+            title: 'ROL',
+            choices: [
+              CauceFilterChoice(null, 'Todos', count: visible.length),
+              for (final role in controller.roles)
+                CauceFilterChoice(
+                  role.name,
+                  roleLabel(role.name),
+                  count:
+                      visible.where((u) => u.role.name == role.name).length,
+                ),
+            ],
+            selected: _roleFilter,
+            onSelected: (role) {
+              setState(() => _roleFilter = role);
+              rebuild();
+            },
+          ),
+          const SizedBox(height: 16),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text(
+              'Mostrar perfiles inactivos',
+              style: TextStyle(
+                fontFamily: CauceTheme.bodyFont,
+                fontSize: 14,
+                color: CauceColors.peachOnSurface,
+              ),
+            ),
+            value: _showInactive,
+            onChanged: (value) {
+              setState(() => _showInactive = value);
+              // Los conteos de rol respetan la visibilidad de inactivos.
+              rebuild();
+            },
+          ),
+        ];
+      },
+    );
   }
 
   Future<void> _openNewUserSheet() async {
@@ -178,26 +231,33 @@ class _UsersScreenState extends State<UsersScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          _UserSearchBar(
-                            controller: _searchController,
-                            onChanged: (_) => setState(() {}),
-                            onRefresh: () => controller.refresh(),
-                            refreshing: controller.isRefreshing,
-                            showInactive: _showInactive,
-                            onToggleInactive: () => setState(
-                              () => _showInactive = !_showInactive,
-                            ),
-                          ),
-                          const SizedBox(height: 12),
                           Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
                             children: [
                               Expanded(
-                                child: _RoleFilterChips(
-                                  users: _visibleUsers(controller.users),
-                                  roles: controller.roles,
-                                  selected: _roleFilter,
-                                  onSelect: (role) =>
-                                      setState(() => _roleFilter = role),
+                                child: CauceFilterBar(
+                                  query: _query,
+                                  searchHint:
+                                      'Buscar por nombre, correo o rol...',
+                                  onQueryChanged: (value) =>
+                                      setState(() => _query = value),
+                                  onOpenFilters: _openFilters,
+                                  activeFilters: [
+                                    if (_roleFilter != null)
+                                      CauceActiveFilter(
+                                        label: roleLabel(_roleFilter!),
+                                        onRemove: () => setState(
+                                          () => _roleFilter = null,
+                                        ),
+                                      ),
+                                    if (!_showInactive)
+                                      CauceActiveFilter(
+                                        label: 'Inactivos ocultos',
+                                        onRemove: () => setState(
+                                          () => _showInactive = true,
+                                        ),
+                                      ),
+                                  ],
                                 ),
                               ),
                               if (canManageUsers(context)) ...[
@@ -321,205 +381,6 @@ class _RolesButton extends StatelessWidget {
 }
 
 /// Busqueda de personal: nombre, correo o rol. El boton de refresco
-/// relanza la consulta GET /api/users y el conmutador junto a el
-/// muestra u oculta los perfiles inactivos.
-class _UserSearchBar extends StatelessWidget {
-  const _UserSearchBar({
-    required this.controller,
-    this.onChanged,
-    this.onRefresh,
-    this.refreshing = false,
-    this.showInactive = true,
-    this.onToggleInactive,
-  });
-
-  final TextEditingController controller;
-  final ValueChanged<String>? onChanged;
-  final VoidCallback? onRefresh;
-  final bool refreshing;
-
-  /// Estado del conmutador de perfiles inactivos: true = visibles.
-  final bool showInactive;
-  final VoidCallback? onToggleInactive;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Expanded(
-          child: Container(
-            height: 52,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(999),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.05),
-                  blurRadius: 10,
-                  offset: const Offset(0, 2),
-                ),
-              ],
-            ),
-            child: Row(
-              children: [
-                const Icon(
-                  Icons.search,
-                  size: 20,
-                  color: CauceColors.peachOnSurfaceVariant,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: TextField(
-                    controller: controller,
-                    onChanged: onChanged,
-                    decoration: const InputDecoration(
-                      hintText: 'Buscar por nombre, correo o rol...',
-                      border: InputBorder.none,
-                      filled: false,
-                      contentPadding: EdgeInsets.zero,
-                      isDense: true,
-                    ),
-                    style: const TextStyle(
-                      fontFamily: CauceTheme.bodyFont,
-                      fontSize: 15,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(width: 8),
-        Container(
-          width: 40,
-          height: 40,
-          decoration: const BoxDecoration(
-            color: CauceColors.peachSurfaceContainer,
-            shape: BoxShape.circle,
-          ),
-          child: refreshing
-              ? const Padding(
-                  padding: EdgeInsets.all(10),
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: CauceColors.peachOnSurface,
-                  ),
-                )
-              : InkWell(
-                  customBorder: const CircleBorder(),
-                  onTap: onRefresh,
-                  child: const Icon(
-                    Icons.refresh,
-                    size: 18,
-                    color: CauceColors.peachOnSurface,
-                  ),
-                ),
-        ),
-        const SizedBox(width: 8),
-        Container(
-          width: 40,
-          height: 40,
-          decoration: const BoxDecoration(
-            color: CauceColors.peachSurfaceContainer,
-            shape: BoxShape.circle,
-          ),
-          child: InkWell(
-            customBorder: const CircleBorder(),
-            onTap: onToggleInactive,
-            child: Tooltip(
-              message: showInactive
-                  ? 'Ocultar perfiles inactivos'
-                  : 'Mostrar perfiles inactivos',
-              child: Icon(
-                showInactive ? Icons.visibility : Icons.visibility_off,
-                size: 18,
-                color: CauceColors.peachOnSurface,
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-/// Capsulas de filtro por rol: "Todos (n)" mas una por cada rol del
-/// dominio con su conteo; [users] llega ya filtrada por el
-/// conmutador de inactivos, asi que el conteo refleja lo visible.
-class _RoleFilterChips extends StatelessWidget {
-  const _RoleFilterChips({
-    required this.users,
-    required this.roles,
-    required this.selected,
-    required this.onSelect,
-  });
-
-  final List<User> users;
-  final List<Role> roles;
-
-  /// Rol seleccionado; null significa "todos".
-  final String? selected;
-  final ValueChanged<String?> onSelect;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      height: 40,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        itemCount: roles.length + 1,
-        separatorBuilder: (_, _) => const SizedBox(width: 8),
-        itemBuilder: (context, index) {
-          if (index == 0) {
-            return _filterChip(
-              context,
-              label: 'Todos (${users.length})',
-              active: selected == null,
-              onTap: () => onSelect(null),
-            );
-          }
-          final role = roles[index - 1];
-          return _filterChip(
-            context,
-            label: '${roleLabel(role.name)} (${users.where((u) => u.role.name == role.name).length})',
-            active: selected == role.name,
-            onTap: () => onSelect(role.name),
-          );
-        },
-      ),
-    );
-  }
-
-  Widget _filterChip(
-    BuildContext context, {
-    required String label,
-    required bool active,
-    required VoidCallback onTap,
-  }) {
-    return Material(
-      color: active ? CauceColors.peachPrimary : Colors.white,
-      shape: const StadiumBorder(),
-      child: InkWell(
-        customBorder: const StadiumBorder(),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontFamily: CauceTheme.displayFont,
-              fontSize: 13,
-              fontWeight: FontWeight.w500,
-              color: active ? Colors.white : CauceColors.peachOnSurface,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _NoticeCard extends StatelessWidget {
   const _NoticeCard({
     required this.icon,

@@ -2,9 +2,9 @@
 ///
 /// La lista y el estado de cada dispositivo (conectividad + estado
 /// operativo) provienen de GET /api/devices a traves de
-/// [DevicesController]. La busqueda filtra el inventario en memoria;
-/// los filtros rapidos y las acciones por tarjeta todavia no estan
-/// conectados a la API. El Control Maestro si usa el endpoint
+/// [DevicesController]. La busqueda (en vivo) y los filtros de estado
+/// y tipo aplican en memoria; las acciones por tarjeta todavia no
+/// estan conectadas a la API. El Control Maestro si usa el endpoint
 /// TEMPORAL POST/GET /api/room/power (ver
 /// backend/docs/room_power_temporal.md).
 library;
@@ -22,10 +22,40 @@ import '../../core/theme/cauce_theme.dart';
 import '../../models/device.dart';
 import '../../models/media.dart';
 import '../../models/room_power.dart';
+import '../../widgets/cauce_filter_bar.dart';
 import '../../widgets/cauce_headers.dart';
 import '../../widgets/identity_widgets.dart';
 import '../../widgets/organic_background.dart';
 import '../../widgets/stale_data_notice.dart';
+
+/// Filtro de estado operativo del inventario (misma semantica que las
+/// pildoras del Inicio: [Device.isActive] / [Device.isStandby] /
+/// conectividad del heartbeat).
+enum _DeviceStatusFilter { any, activos, espera, desconectados }
+
+/// Filtro por tipo de dispositivo sobre `device.type` (tipos del
+/// vocabulario de registro: TV, visor VR, tablet; el resto cae en
+/// "otros").
+enum _DeviceTypeFilter { any, tv, vr, tablet, other }
+
+bool _matchesType(String type, _DeviceTypeFilter filter) {
+  final t = type.trim().toLowerCase();
+  final isTv = t.contains('tv');
+  final isVr = t == 'visor_vr' || t == 'vr';
+  final isTablet = t.contains('tablet');
+  switch (filter) {
+    case _DeviceTypeFilter.any:
+      return true;
+    case _DeviceTypeFilter.tv:
+      return isTv;
+    case _DeviceTypeFilter.vr:
+      return isVr;
+    case _DeviceTypeFilter.tablet:
+      return isTablet;
+    case _DeviceTypeFilter.other:
+      return !isTv && !isVr && !isTablet;
+  }
+}
 
 class DevicesScreen extends StatefulWidget {
   const DevicesScreen({super.key});
@@ -35,7 +65,11 @@ class DevicesScreen extends StatefulWidget {
 }
 
 class _DevicesScreenState extends State<DevicesScreen> {
-  final _searchController = TextEditingController();
+  /// Busqueda en vivo (la duena de la letra es [CauceFilterBar]).
+  String _query = '';
+
+  _DeviceStatusFilter _statusFilter = _DeviceStatusFilter.any;
+  _DeviceTypeFilter _typeFilter = _DeviceTypeFilter.any;
 
   /// El Control Maestro nace cerrado: las acciones de sala solo se
   /// despliegan al expandir la tarjeta.
@@ -50,12 +84,6 @@ class _DevicesScreenState extends State<DevicesScreen> {
       // (el heartbeat reporta el id) en las tarjetas del inventario.
       context.read<MediaLibraryController>().ensureLoaded();
     });
-  }
-
-  @override
-  void dispose() {
-    _searchController.dispose();
-    super.dispose();
   }
 
   void _notAvailable(BuildContext context) {
@@ -162,17 +190,96 @@ class _DevicesScreenState extends State<DevicesScreen> {
   }
 
   List<Device> _filtered(List<Device> devices) {
-    final query = _searchController.text.trim().toLowerCase();
-    if (query.isEmpty) return devices;
-    return devices
-        .where(
-          (d) =>
-              d.name.toLowerCase().contains(query) ||
+    final query = _query.trim().toLowerCase();
+    return devices.where((d) {
+      if (query.isNotEmpty &&
+          !(d.name.toLowerCase().contains(query) ||
               d.type.toLowerCase().contains(query) ||
               d.deviceUid.toLowerCase().contains(query) ||
-              (d.ipAddress ?? '').contains(query),
-        )
-        .toList();
+              (d.ipAddress ?? '').contains(query))) {
+        return false;
+      }
+      switch (_statusFilter) {
+        case _DeviceStatusFilter.any:
+          break;
+        case _DeviceStatusFilter.activos:
+          if (!d.isActive) return false;
+        case _DeviceStatusFilter.espera:
+          if (!d.isStandby) return false;
+        case _DeviceStatusFilter.desconectados:
+          if (d.isOnline) return false;
+      }
+      return _matchesType(d.type, _typeFilter);
+    }).toList();
+  }
+
+  /// Panel de filtros de la seccion: estado operativo y tipo, con
+  /// conteos sobre el inventario completo. Las opciones aplican en
+  /// vivo; "Listo" cierra el panel.
+  Future<void> _openFilters() async {
+    final devices = context.read<DevicesController>().devices;
+    int countStatus(_DeviceStatusFilter filter) => devices
+        .where((d) {
+          switch (filter) {
+            case _DeviceStatusFilter.any:
+              return true;
+            case _DeviceStatusFilter.activos:
+              return d.isActive;
+            case _DeviceStatusFilter.espera:
+              return d.isStandby;
+            case _DeviceStatusFilter.desconectados:
+              return !d.isOnline;
+          }
+        })
+        .length;
+    int countType(_DeviceTypeFilter filter) =>
+        devices.where((d) => _matchesType(d.type, filter)).length;
+
+    await showCauceFilterSheet(
+      context,
+      children: (rebuild) => [
+        CauceFilterGroup<_DeviceStatusFilter>(
+          title: 'ESTADO',
+          choices: [
+            CauceFilterChoice(_DeviceStatusFilter.any, 'Todos los estados',
+                count: countStatus(_DeviceStatusFilter.any)),
+            CauceFilterChoice(_DeviceStatusFilter.activos, 'Activos',
+                count: countStatus(_DeviceStatusFilter.activos)),
+            CauceFilterChoice(_DeviceStatusFilter.espera, 'En espera',
+                count: countStatus(_DeviceStatusFilter.espera)),
+            CauceFilterChoice(
+                _DeviceStatusFilter.desconectados, 'Desconectados',
+                count: countStatus(_DeviceStatusFilter.desconectados)),
+          ],
+          selected: _statusFilter,
+          onSelected: (value) {
+            setState(() => _statusFilter = value);
+            rebuild();
+          },
+        ),
+        const SizedBox(height: 16),
+        CauceFilterGroup<_DeviceTypeFilter>(
+          title: 'TIPO',
+          choices: [
+            CauceFilterChoice(_DeviceTypeFilter.any, 'Todos los tipos',
+                count: countType(_DeviceTypeFilter.any)),
+            CauceFilterChoice(_DeviceTypeFilter.tv, 'Televisores',
+                count: countType(_DeviceTypeFilter.tv)),
+            CauceFilterChoice(_DeviceTypeFilter.vr, 'Visores VR',
+                count: countType(_DeviceTypeFilter.vr)),
+            CauceFilterChoice(_DeviceTypeFilter.tablet, 'Tablets',
+                count: countType(_DeviceTypeFilter.tablet)),
+            CauceFilterChoice(_DeviceTypeFilter.other, 'Otros',
+                count: countType(_DeviceTypeFilter.other)),
+          ],
+          selected: _typeFilter,
+          onSelected: (value) {
+            setState(() => _typeFilter = value);
+            rebuild();
+          },
+        ),
+      ],
+    );
   }
 
   @override
@@ -257,16 +364,53 @@ class _DevicesScreenState extends State<DevicesScreen> {
                                       ),
                                       const SizedBox(height: 16),
                                     ],
-                                    _SearchBar(
-                                      controller: _searchController,
-                                      onChanged: (_) => setState(() {}),
-                                      onRefresh: () => context
-                                          .read<DevicesController>()
-                                          .refresh(),
-                                      refreshing: controller.isRefreshing,
+                                    CauceFilterBar(
+                                      query: _query,
+                                      searchHint:
+                                          'Buscar por nombre, tipo, UID o IP...',
+                                      onQueryChanged: (value) =>
+                                          setState(() => _query = value),
+                                      onOpenFilters: _openFilters,
+                                      activeFilters: [
+                                        if (_statusFilter !=
+                                            _DeviceStatusFilter.any)
+                                          CauceActiveFilter(
+                                            label: switch (_statusFilter) {
+                                              _DeviceStatusFilter.activos =>
+                                                'Activos',
+                                              _DeviceStatusFilter.espera =>
+                                                'En espera',
+                                              _DeviceStatusFilter
+                                                    .desconectados =>
+                                                'Desconectados',
+                                              _DeviceStatusFilter.any => '',
+                                            },
+                                            onRemove: () => setState(
+                                              () => _statusFilter =
+                                                  _DeviceStatusFilter.any,
+                                            ),
+                                          ),
+                                        if (_typeFilter !=
+                                            _DeviceTypeFilter.any)
+                                          CauceActiveFilter(
+                                            label: switch (_typeFilter) {
+                                              _DeviceTypeFilter.tv =>
+                                                'Televisores',
+                                              _DeviceTypeFilter.vr =>
+                                                'Visores VR',
+                                              _DeviceTypeFilter.tablet =>
+                                                'Tablets',
+                                              _DeviceTypeFilter.other =>
+                                                'Otros',
+                                              _DeviceTypeFilter.any => '',
+                                            },
+                                            onRemove: () => setState(
+                                              () => _typeFilter =
+                                                  _DeviceTypeFilter.any,
+                                            ),
+                                          ),
+                                      ],
                                     ),
-                                    const SizedBox(height: 12),
-                                    const _FilterChips(),
                                     const SizedBox(height: 16),
                                     ..._buildBody(context, controller, library),
                                   ],
@@ -330,7 +474,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
       return [
         const _NoticeCard(
           icon: Icons.search_off,
-          message: 'Ningun dispositivo coincide con la busqueda.',
+          message: 'Ningun dispositivo coincide con la busqueda o los filtros.',
         ),
       ];
     }
@@ -661,193 +805,6 @@ class _MasterAction extends StatelessWidget {
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _SearchBar extends StatelessWidget {
-  const _SearchBar({
-    required this.controller,
-    this.onChanged,
-    this.onRefresh,
-    this.refreshing = false,
-  });
-
-  final TextEditingController controller;
-  final ValueChanged<String>? onChanged;
-
-  /// Refresh manual del inventario (GET /api/devices). Con null no se
-  /// muestra el boton.
-  final VoidCallback? onRefresh;
-
-  /// true mientras corre ese refresh: el boton muestra progreso en
-  /// lugar del icono, sin tapar la lista.
-  final bool refreshing;
-
-  @override
-  Widget build(BuildContext context) {
-    // Variable local para que Dart promueva el nullable dentro del
-    // spread: los campos publicos no se promueven.
-    final refresh = onRefresh;
-    return Row(
-      children: [
-        Expanded(
-          child: Container(
-            height: 52,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(999),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.05),
-                  blurRadius: 10,
-                  offset: const Offset(0, 2),
-                ),
-              ],
-            ),
-            child: Row(
-              children: [
-                const Icon(
-                  Icons.search,
-                  size: 20,
-                  color: CauceColors.peachOnSurfaceVariant,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: TextField(
-                    controller: controller,
-                    enabled: true,
-                    onChanged: onChanged,
-                    decoration: InputDecoration(
-                      hintText: 'Buscar por nombre, sala o IP...',
-                      border: InputBorder.none,
-                      filled: false,
-                      contentPadding: EdgeInsets.zero,
-                      isDense: true,
-                    ),
-                    style: const TextStyle(
-                      fontFamily: CauceTheme.bodyFont,
-                      fontSize: 15,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        if (refresh != null) ...[
-          const SizedBox(width: 8),
-          _RefreshButton(onTap: refresh, refreshing: refreshing),
-        ],
-        const SizedBox(width: 8),
-        Container(
-          width: 40,
-          height: 40,
-          decoration: BoxDecoration(
-            color: CauceColors.peachSurfaceContainer,
-            shape: BoxShape.circle,
-          ),
-          child: const Icon(
-            Icons.tune,
-            size: 18,
-            color: CauceColors.peachOnSurface,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-/// Boton circular de refresh manual del inventario. Mientras la
-/// peticion esta en vuelo muestra un indicador de progreso chico y no
-/// responde a toques (el [DevicesController.refresh] es idempotente).
-class _RefreshButton extends StatelessWidget {
-  const _RefreshButton({required this.onTap, required this.refreshing});
-
-  final VoidCallback onTap;
-  final bool refreshing;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 40,
-      height: 40,
-      decoration: BoxDecoration(
-        color: CauceColors.peachSurfaceContainer,
-        shape: BoxShape.circle,
-      ),
-      child: refreshing
-          ? const Padding(
-              padding: EdgeInsets.all(10),
-              child: CircularProgressIndicator(
-                strokeWidth: 2,
-                color: CauceColors.peachOnSurface,
-              ),
-            )
-          : InkWell(
-              customBorder: const CircleBorder(),
-              onTap: onTap,
-              child: const Icon(
-                Icons.refresh,
-                size: 18,
-                color: CauceColors.peachOnSurface,
-              ),
-            ),
-    );
-  }
-}
-
-class _FilterChips extends StatelessWidget {
-  const _FilterChips();
-
-  static const _filters = [
-    ('Todas', true),
-    ('VR', false),
-    ('AR', false),
-    ('Tactiles', false),
-    ('Totems', false),
-    ('Televisores', false),
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      height: 40,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        itemCount: _filters.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 8),
-        itemBuilder: (context, index) {
-          final (label, selected) = _filters[index];
-          return Container(
-            padding: EdgeInsets.symmetric(
-              horizontal: selected ? 20 : 16,
-              vertical: 8,
-            ),
-            decoration: BoxDecoration(
-              color: selected ? CauceColors.peachPrimary : Colors.white,
-              borderRadius: BorderRadius.circular(999),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.04),
-                  blurRadius: 6,
-                  offset: const Offset(0, 1),
-                ),
-              ],
-            ),
-            child: Text(
-              label,
-              style: TextStyle(
-                fontFamily: CauceTheme.displayFont,
-                fontSize: 13,
-                fontWeight: FontWeight.w500,
-                color: selected ? Colors.white : CauceColors.peachOnSurface,
-              ),
-            ),
-          );
-        },
       ),
     );
   }

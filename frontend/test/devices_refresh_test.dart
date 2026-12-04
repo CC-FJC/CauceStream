@@ -1,8 +1,8 @@
 /// Refresh del inventario de dispositivos: la carga inicial es la
 /// unica que puede mostrar pantalla de carga completa; con un sondeo
 /// previo (aunque la lista este vacia) los refreshes son en segundo
-/// plano y la UI nunca se tapa. El boton de refresh manual de la
-/// pestana Dispositivos dispara GET /api/devices.
+/// plano y la UI nunca se tapa. La recarga visible para el operador
+/// es el pull / scroll-arriba (RefreshIndicator).
 
 import 'dart:async';
 import 'dart:io';
@@ -188,14 +188,16 @@ void main() {
       );
       expect(find.text('Nuevo Dispositivo'), findsOneWidget);
 
-      // Refresh manual: segunda peticion a /api/devices, pendiente.
-      await tester.tap(find.byIcon(Icons.refresh));
+      // Refresh manual: segunda peticion a /api/devices. La recarga
+      // visible es el pull / scroll-arriba (RefreshIndicator); no hay
+      // boton de refresh que tape la UI.
+      unawaited(devices.refresh());
       await tester.pump();
-      expect(devicesCalls, 2, reason: 'el boton dispara GET /api/devices');
+      await tester.pump();
+      expect(devicesCalls, 2, reason: 'el refresh dispara GET /api/devices');
 
       // Mientras tanto la UI no se reemplaza por un spinner: el aviso
-      // y el boton de registro siguen ahi, y el unico indicador es el
-      // del boton de refresh.
+      // y el boton de registro siguen ahi.
       expect(
         find.descendant(
           of: find.byType(Center),

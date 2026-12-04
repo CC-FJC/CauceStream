@@ -343,17 +343,24 @@ void main() {
       await _pumpUsers(tester, api: api, admin: true);
 
       // El titulo vive en el header de la pestana; la cabecera de
-      // seccion desaparece y el boton Roles acompana los chips.
+      // seccion desaparece y el boton Roles acompana la barra de
+      // filtros.
       expect(find.text('Usuarios'), findsOneWidget);
       expect(find.text('Gestion de personal y roles de sala'),
           findsNothing);
       expect(find.text('Roles'), findsOneWidget);
       expect(find.text('Nuevo Usuario'), findsOneWidget);
 
-      // Chips: total + un chip por rol del dominio.
+      // El panel de filtros trae el total y una opcion por rol.
+      await tester.tap(find.byTooltip('Filtros'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('Todos (2)'), findsOneWidget);
       expect(find.text('Administrador (1)'), findsOneWidget);
       expect(find.text('Mediador (1)'), findsOneWidget);
+      await tester.tap(find.text('Listo'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
 
       // El acordeon nace plegado: sin acciones visibles.
       expect(find.text('Carlos Mendoza'), findsOneWidget);
@@ -466,24 +473,41 @@ void main() {
       final api = _api(client);
       await _pumpUsers(tester, api: api, admin: true);
 
-      // Con los inactivos a la vista, la lista incluye a Ana.
+      // Con los inactivos a la vista, la lista incluye a Ana. Los
+      // filtros de rol viven en el panel (boton Filtros).
       expect(find.text('Ana Inactiva'), findsOneWidget);
-      expect(find.text('Inactivo'), findsOneWidget);
-      expect(find.text('Todos (2)'), findsOneWidget);
-
-      // Ocultar: la tarjeta desaparece y los contadores se ajustan.
-      await tester.tap(find.byIcon(Icons.visibility));
+      await tester.tap(find.byTooltip('Filtros'));
+      await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('Ana Inactiva'), findsNothing);
-      expect(find.text('Inactivo'), findsNothing);
+      expect(find.text('Todos (2)'), findsOneWidget);
+      expect(find.text('Administrador (1)'), findsOneWidget);
+      expect(find.text('Mediador (1)'), findsOneWidget);
+
+      // Ocultar inactivos: los conteos del panel se recalculan al vuelo.
+      await tester.tap(find.byType(SwitchListTile));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('Todos (1)'), findsOneWidget);
       expect(find.text('Mediador (0)'), findsOneWidget);
 
-      // El icono conmutado vuelve a mostrar los inactivos.
-      await tester.tap(find.byIcon(Icons.visibility_off));
+      // Cerrado el panel, la lista ya no muestra a Ana.
+      await tester.tap(find.text('Listo'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Ana Inactiva'), findsNothing);
+      expect(find.text('Inactivo'), findsNothing);
+
+      // Reabrir y volver a mostrar los inactivos.
+      await tester.tap(find.byTooltip('Filtros'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.byType(SwitchListTile));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Todos (2)'), findsOneWidget);
+      await tester.tap(find.text('Listo'));
+      await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('Ana Inactiva'), findsOneWidget);
-      expect(find.text('Todos (2)'), findsOneWidget);
     });
   });
 

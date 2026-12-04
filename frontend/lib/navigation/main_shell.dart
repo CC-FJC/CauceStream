@@ -53,7 +53,9 @@ class _MainShellState extends State<MainShell> {
     _Destination(Icons.home, 'Inicio', HomeScreen()),
     _Destination(Icons.devices, 'Dispositivos', DevicesScreen()),
     _Destination(Icons.video_library, 'Biblioteca', MediaLibraryScreen()),
-    _Destination(Icons.hub, 'Actividad', ActivitiesScreen()),
+    // Reloj con flecha de retorno (historial): el registro de
+    // actividad es historia reciente de la sala.
+    _Destination(Icons.history, 'Actividad', ActivitiesScreen()),
     _Destination(Icons.group, 'Usuarios', UsersScreen()),
   ];
 

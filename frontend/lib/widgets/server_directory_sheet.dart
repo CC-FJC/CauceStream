@@ -192,7 +192,7 @@ class _ServerDirectorySheetState extends State<ServerDirectorySheet> {
   }
 
   String get _title {
-    if (_mode == _Mode.list) return 'RUTAS DE CONEXIÓN';
+    if (_mode == _Mode.list) return 'RUTAS DE CONEXION';
     return _mode == _Mode.edit ? 'EDITAR RUTA' : 'NUEVA RUTA';
   }
 

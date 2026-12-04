@@ -277,11 +277,21 @@ void main() {
       });
       await pumpScreen(tester, client: client);
 
-      // Filtros de la pestana: categoria, dispositivo y rango.
+      // La barra nace colapsada: los filtros viven en el panel.
+      expect(find.text('Pantallas'), findsNothing);
+
+      await tester.tap(find.byTooltip('Filtros'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // Panel de filtros: categoria y rango (dispositivo via picker).
       expect(find.text('Pantallas'), findsOneWidget);
       expect(find.text('Contenido'), findsOneWidget);
       expect(find.text('Todos'), findsWidgets);
       expect(find.text('Hoy'), findsOneWidget);
+      await tester.tap(find.text('Listo'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
 
       // Tarjetas: titulo, dispositivo, descripcion de contenido y
       // actor del cambio.
@@ -331,9 +341,16 @@ void main() {
       expect(find.text('Cargar eventos anteriores (3 restantes)'),
           findsOneWidget);
 
+      // El chip Contenido vive en el panel de filtros.
+      await tester.tap(find.byTooltip('Filtros'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
       await tester.tap(find.text('Contenido'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.text('Listo'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
 
       await tester.tap(find.text('Cargar eventos anteriores (3 restantes)'));
       await tester.pump();
@@ -383,6 +400,11 @@ void main() {
         return http.Response('[]', 200, headers: _json);
       });
       await pumpScreen(tester, client: client);
+
+      // El picker de dispositivo vive en el panel de filtros.
+      await tester.tap(find.byTooltip('Filtros'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
 
       // Selecciona un dispositivo del desplegable. Se usan pumps fijos
       // (nunca pumpAndSettle): el punto pulsante del encabezado es una

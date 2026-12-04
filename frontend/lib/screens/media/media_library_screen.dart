@@ -19,6 +19,7 @@ import '../../core/capabilities.dart';
 import '../../core/theme/cauce_colors.dart';
 import '../../core/theme/cauce_theme.dart';
 import '../../models/media.dart';
+import '../../widgets/cauce_filter_bar.dart';
 import '../../widgets/cauce_headers.dart';
 import '../../widgets/media_type_badge.dart';
 import '../../widgets/organic_background.dart';
@@ -31,7 +32,8 @@ class MediaLibraryScreen extends StatefulWidget {
 }
 
 class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
-  final _searchController = TextEditingController();
+  /// Busqueda en vivo (la duena de la letra es [CauceFilterBar]).
+  String _query = '';
 
   /// null = todos; si no, media_type exacto.
   String? _typeFilter;
@@ -46,12 +48,39 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
 
   @override
   void dispose() {
-    _searchController.dispose();
     super.dispose();
   }
 
+  /// Panel de filtros de la biblioteca: tipo de medio con conteos
+  /// sobre la biblioteca completa.
+  Future<void> _openFilters() async {
+    final controller = context.read<MediaLibraryController>();
+    int count(String? type) => controller.media
+        .where((m) => type == null || m.mediaType == type)
+        .length;
+    await showCauceFilterSheet(
+      context,
+      children: (rebuild) => [
+        CauceFilterGroup<String?>(
+          title: 'TIPO',
+          choices: [
+            CauceFilterChoice(null, 'Todos', count: count(null)),
+            CauceFilterChoice('image', 'Imagenes', count: count('image')),
+            CauceFilterChoice('video', 'Videos', count: count('video')),
+            CauceFilterChoice('url', 'Enlaces', count: count('url')),
+          ],
+          selected: _typeFilter,
+          onSelected: (type) {
+            setState(() => _typeFilter = type);
+            rebuild();
+          },
+        ),
+      ],
+    );
+  }
+
   List<Media> _filtered(List<Media> media) {
-    final query = _searchController.text.trim().toLowerCase();
+    final query = _query.trim().toLowerCase();
     return media
         .where(
           (m) =>
@@ -62,6 +91,14 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
         )
         .toList();
   }
+
+  /// Etiqueta legible del tipo activo para la capsula resumen.
+  String _typeLabel(String type) => switch (type) {
+        'image' => 'Imagenes',
+        'video' => 'Videos',
+        'url' => 'Enlaces',
+        _ => type,
+      };
 
   @override
   Widget build(BuildContext context) {
@@ -95,16 +132,20 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              _LibrarySearch(
-                                controller: _searchController,
-                                onChanged: (_) => setState(() {}),
-                              ),
-                              const SizedBox(height: 12),
-                              _FilterChips(
-                                media: controller.media,
-                                selected: _typeFilter,
-                                onSelect: (type) =>
-                                    setState(() => _typeFilter = type),
+                              CauceFilterBar(
+                                query: _query,
+                                searchHint: 'Buscar por nombre o formato...',
+                                onQueryChanged: (value) =>
+                                    setState(() => _query = value),
+                                onOpenFilters: _openFilters,
+                                activeFilters: [
+                                  if (_typeFilter != null)
+                                    CauceActiveFilter(
+                                      label: _typeLabel(_typeFilter!),
+                                      onRemove: () =>
+                                          setState(() => _typeFilter = null),
+                                    ),
+                                ],
                               ),
                               const SizedBox(height: 16),
                               ..._buildBody(context, controller),
@@ -188,7 +229,7 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
       return const [
         _NoticeCard(
           icon: Icons.search_off,
-          message: 'Ningun medio coincide con la busqueda.',
+          message: 'Ningun medio coincide con la busqueda o los filtros.',
         ),
       ];
     }
@@ -315,119 +356,6 @@ class _NoticeCard extends StatelessWidget {
   }
 }
 
-class _LibrarySearch extends StatelessWidget {
-  const _LibrarySearch({required this.controller, required this.onChanged});
-
-  final TextEditingController controller;
-  final ValueChanged<String> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 50,
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(999),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.04),
-            blurRadius: 8,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Row(
-        children: [
-          const Icon(Icons.search, size: 20, color: CauceColors.peachSecondary),
-          const SizedBox(width: 12),
-          Expanded(
-            child: TextField(
-              controller: controller,
-              onChanged: onChanged,
-              decoration: const InputDecoration(
-                hintText: 'Buscar por nombre o formato...',
-                border: InputBorder.none,
-                isDense: true,
-              ),
-              style: TextStyle(fontFamily: CauceTheme.bodyFont, fontSize: 15),
-            ),
-          ),
-          Icon(Icons.tune, size: 20, color: CauceColors.peachSecondary),
-        ],
-      ),
-    );
-  }
-}
-
-class _FilterChips extends StatelessWidget {
-  const _FilterChips({
-    required this.media,
-    required this.selected,
-    required this.onSelect,
-  });
-
-  final List<Media> media;
-  final String? selected;
-  final ValueChanged<String?> onSelect;
-
-  @override
-  Widget build(BuildContext context) {
-    int count(String? type) => type == null
-        ? media.length
-        : media.where((m) => m.mediaType == type).length;
-    final filters = <(String?, String)>[
-      (null, 'Todos (${count(null)})'),
-      ('image', 'Imagenes (${count('image')})'),
-      ('video', 'Videos (${count('video')})'),
-      ('url', 'Enlaces (${count('url')})'),
-    ];
-    return SizedBox(
-      height: 38,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        itemCount: filters.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 8),
-        itemBuilder: (context, index) {
-          final (type, label) = filters[index];
-          final isSelected = type == selected;
-          return GestureDetector(
-            onTap: () => onSelect(type),
-            child: Container(
-              padding: EdgeInsets.symmetric(
-                horizontal: isSelected ? 18 : 14,
-                vertical: 8,
-              ),
-              decoration: BoxDecoration(
-                color: isSelected
-                    ? CauceColors.peachPrimary
-                    : CauceColors.peachSurfaceContainerHigh,
-                borderRadius: BorderRadius.circular(999),
-              ),
-              child: Text(
-                label,
-                style: TextStyle(
-                  fontFamily: CauceTheme.displayFont,
-                  fontSize: 12,
-                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                  color: isSelected
-                      ? Colors.white
-                      : CauceColors.peachOnSurfaceVariant,
-                ),
-              ),
-            ),
-          );
-        },
-      ),
-    );
-  }
-}
-
-/// Tarjeta de medio (ocupa el 50% del ancho: dos por fila): miniatura
-/// real de las imagenes (caché de disco, via `GET /api/media/{id}/file`)
-/// o lienzo de tipo para video/url, con la insignia del tipo solo con
-/// icono sobre la previsualizacion, y el nombre debajo. Sin peso, sin
-/// fecha y sin accion de envio.
 class MediaCard extends StatelessWidget {
   const MediaCard({super.key, required this.media});
 
