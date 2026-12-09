@@ -12,10 +12,13 @@ import 'package:provider/provider.dart';
 
 import 'package:cauce_stream/controllers/activity_controller.dart';
 import 'package:cauce_stream/controllers/devices_controller.dart';
+import 'package:cauce_stream/controllers/disconnect_alerts_controller.dart';
 import 'package:cauce_stream/controllers/media_library_controller.dart';
 import 'package:cauce_stream/controllers/users_controller.dart';
 import 'package:cauce_stream/core/app_info.dart';
+import 'package:cauce_stream/core/disconnect/disconnect_notifier.dart';
 import 'package:cauce_stream/core/network/api_client.dart';
+import 'package:cauce_stream/core/settings/disconnect_alerts_settings.dart';
 import 'package:cauce_stream/navigation/main_shell.dart';
 import 'package:cauce_stream/services/activity_service.dart';
 import 'package:cauce_stream/services/device_service.dart';
@@ -82,6 +85,15 @@ void main() {
           ChangeNotifierProvider.value(value: mediaLibrary),
           ChangeNotifierProvider.value(value: users),
           ChangeNotifierProvider.value(value: activity),
+          // Alertas de desconexion: inerte en el host de tests (sin
+          // motor de notificaciones); el shell solo sincroniza su
+          // ciclo de vida al montar/desmontar.
+          ChangeNotifierProvider.value(
+            value: DisconnectAlertsController(
+              settings: DisconnectAlertsSettings(),
+              notifier: DisconnectNotifier(),
+            ),
+          ),
         ],
         child: const MaterialApp(home: MainShell()),
       ),
@@ -181,6 +193,15 @@ void main() {
           // este controlador (oculto para el mediador).
           ChangeNotifierProvider.value(value: room),
           ChangeNotifierProvider.value(value: activity),
+          // Alertas de desconexion: inerte en el host de tests (sin
+          // motor de notificaciones); el shell solo sincroniza su
+          // ciclo de vida al montar/desmontar.
+          ChangeNotifierProvider.value(
+            value: DisconnectAlertsController(
+              settings: DisconnectAlertsSettings(),
+              notifier: DisconnectNotifier(),
+            ),
+          ),
         ],
         child: const MaterialApp(home: MainShell()),
       ),

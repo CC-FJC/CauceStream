@@ -1,6 +1,13 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- Acceso a la red local (servidor Cauce en la LAN). -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Servicio en primer plano de las Alertas de Desconexion:
+         tipo specialUse (no el dataSync, que Android 15+ limita a
+         6 h por 24 h y la sala opera jornadas completas). El
+         subtipo obligatorio declara el caso de uso. POST_NOTIFICATIONS
+         y FOREGROUND_SERVICE ya vienen en el manifest del plugin
+         flutter_foreground_task. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
     <application
         android:label="CauceStream"
         android:name="${applicationName}"
@@ -33,6 +40,18 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+        <!-- Servicio en primer plano del plugin flutter_foreground_task
+             (Alertas de Desconexion). El nombre de la clase NO se
+             puede cambiar; el tipo y su subtipo hay que declararlos
+             aqui porque el plugin los resuelve desde el manifest. -->
+        <service
+            android:name="com.pravera.flutter_foreground_task.service.ForegroundService"
+            android:foregroundServiceType="specialUse"
+            android:exported="false">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Monitoreo local de desconexiones de dispositivos de la sala (operacion LAN sin Internet)"/>
+        </service>
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and

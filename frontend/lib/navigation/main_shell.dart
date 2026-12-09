@@ -18,6 +18,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../controllers/devices_controller.dart';
+import '../controllers/disconnect_alerts_controller.dart';
 import '../core/capabilities.dart';
 import '../core/theme/cauce_colors.dart';
 import '../core/theme/cauce_theme.dart';
@@ -45,6 +46,10 @@ class _MainShellState extends State<MainShell> {
 
   late final DevicesController _devices;
 
+  /// Referencia al coordinador de alertas para el dispose (el
+  /// context de un elemento desmontandose no se puede leer).
+  late final DisconnectAlertsController _disconnectAlerts;
+
   /// Pestanas del shell en orden fijo (el orden es el indice de la
   /// barra). "Usuarios" (gestion de personal) es la unica dependiente
   /// de permiso: [canManageUsers] decide en el build si forma parte
@@ -67,6 +72,11 @@ class _MainShellState extends State<MainShell> {
     _devices = context.read<DevicesController>();
     // Un unico ciclo de sondeo compartido por todas las pestanas.
     _devices.startPolling();
+    // Alertas de desconexion: el servicio sondea el inventario,
+    // que exige token, asi que vive mientras la sesion (arranque
+    // al montar el shell, parada al desmontarlo por logout).
+    _disconnectAlerts = context.read<DisconnectAlertsController>();
+    unawaited(_disconnectAlerts.syncWithSession());
     // La precarga del perfil (rol) puede fallar por red al arrancar;
     // sin rol la app ocultaria acciones de administracion (p. ej. el
     // boton "Nuevo Medio") para siempre. Al entrar al shell se
@@ -81,6 +91,7 @@ class _MainShellState extends State<MainShell> {
   void dispose() {
     // Evita timers huerfanos al cerrar sesion (el shell se desmonta).
     _devices.stopPolling();
+    _disconnectAlerts.sessionEnded();
     super.dispose();
   }
 

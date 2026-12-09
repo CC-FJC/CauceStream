@@ -5,11 +5,14 @@ import 'app.dart';
 import 'controllers/activity_controller.dart';
 import 'controllers/connectivity_controller.dart';
 import 'controllers/devices_controller.dart';
+import 'controllers/disconnect_alerts_controller.dart';
 import 'controllers/media_library_controller.dart';
 import 'controllers/room_controller.dart';
 import 'controllers/users_controller.dart';
 import 'core/config/api_config.dart';
+import 'core/disconnect/disconnect_notifier.dart';
 import 'core/network/api_client.dart';
+import 'core/settings/disconnect_alerts_settings.dart';
 import 'core/theme/cauce_theme.dart';
 import 'services/activity_service.dart';
 import 'services/assignment_service.dart';
@@ -73,12 +76,24 @@ Future<void> main() async {
   // (local o Tailscale, segun ApiConfig).
   final connectivity = ConnectivityController(service: ConnectivityService());
 
+  // Alertas de Desconexion (perfil): ajuste por dispositivo,
+  // notificaciones locales y servicio en primer plano de Android
+  // que sigue sondeando con la app en segundo plano.
+  final disconnectAlerts = DisconnectAlertsController(
+    settings: DisconnectAlertsSettings(),
+    notifier: DisconnectNotifier(),
+  );
+  await disconnectAlerts.bootstrap();
+
   // Conmutacion en runtime: al activar otro par del directorio, el
   // cliente compartido se redirige y la pastilla re-sondea el
-  // destino nuevo al instante.
+  // destino nuevo al instante. El servicio de alertas tambien se
+  // reinicia: capturo la URL al arrancar y sondearia el servidor
+  // equivocado.
   servers.onActiveChanged = () {
     apiClient.setBaseUrl(ApiConfig.apiBaseUrl);
     connectivity.refresh();
+    disconnectAlerts.restartForServerChange();
   };
 
   runApp(
@@ -88,6 +103,7 @@ Future<void> main() async {
         ChangeNotifierProvider.value(value: devices),
         ChangeNotifierProvider.value(value: mediaLibrary),
         ChangeNotifierProvider.value(value: connectivity),
+        ChangeNotifierProvider.value(value: disconnectAlerts),
         ChangeNotifierProvider.value(value: room),
         ChangeNotifierProvider.value(value: users),
         ChangeNotifierProvider.value(value: activity),

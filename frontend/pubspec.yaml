@@ -25,6 +25,17 @@ dependencies:
   flutter_secure_storage: ^9.2.2
   # Estado de sesion y notificacion a las pantallas.
   provider: ^6.1.2
+  # Ajuste local "Alertas de Desconexion" (por dispositivo, default off).
+  shared_preferences: ^2.3.2
+  # Notificaciones locales al desconectarse un dispositivo (movil).
+  # v23: trae flutter_local_notifications_windows 4.x, compilable
+  # con MSVC 18 (la 1.x usaba <experimental/coroutine> y falla).
+  flutter_local_notifications: ^23.0.4
+  # Servicio en primer plano de Android: mantiene el sondeo de
+  # desconexiones vivo con la app en segundo plano. v11: compatible
+  # con el Built-in Kotlin de Flutter (las v8 aplican su propio
+  # plugin de Gradle Kotlin y rompen el build).
+  flutter_foreground_task: ^11.0.3
 
 dev_dependencies:
   flutter_test:

@@ -14,9 +14,13 @@
 ///   almacenado localmente y redirige al login.
 library;
 
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../controllers/disconnect_alerts_controller.dart';
 import '../../core/app_info.dart';
 import '../../core/theme/cauce_colors.dart';
 import '../../core/theme/cauce_theme.dart';
@@ -137,8 +141,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             _AccountInfoCard(user: user),
                             const SizedBox(height: 16),
                           ],
-                          const _AlertsCard(),
-                          const SizedBox(height: 16),
+                          // Alertas de desconexion: solo movil
+                          // (Android); en escritorio y web el
+                          // motor no existe y la seccion no se
+                          // muestra.
+                          if (!kIsWeb && Platform.isAndroid) ...[
+                            const _AlertsCard(),
+                            const SizedBox(height: 16),
+                          ],
                           _SecurityCard(
                             isAdmin: isAdmin,
                             restricted: _restricted,
@@ -446,10 +456,31 @@ class _AlertsCard extends StatefulWidget {
 }
 
 class _AlertsCardState extends State<_AlertsCard> {
-  bool _lanAlerts = true;
+  Future<void> _onChanged(bool value) async {
+    final controller = context.read<DisconnectAlertsController>();
+    if (value) {
+      // El permiso de notificaciones se pide dentro de enable():
+      // si se deniega, el check vuelve a off y nada cambia.
+      final granted = await controller.enable();
+      if (!mounted) return;
+      if (!granted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Se necesita el permiso de notificaciones para las '
+              'alertas de desconexion.',
+            ),
+          ),
+        );
+      }
+    } else {
+      await controller.disable();
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    final alerts = context.watch<DisconnectAlertsController>();
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -481,10 +512,26 @@ class _AlertsCardState extends State<_AlertsCard> {
           const SizedBox(height: 12),
           _AlertSwitch(
             icon: Icons.campaign,
-            title: 'Alertas de Red Local',
-            subtitle: 'Avisos ante desconexion de nodos',
-            value: _lanAlerts,
-            onChanged: (v) => setState(() => _lanAlerts = v),
+            title: 'Alertas de Desconexion',
+            subtitle: 'Notificacion push al desconectarse un dispositivo',
+            value: alerts.enabled,
+            // En vuelo (peticion de permiso, arranque del
+            // servicio) el switch no responde: evita toggles
+            // cruzados.
+            onChanged: alerts.busy ? null : _onChanged,
+          ),
+          const SizedBox(height: 10),
+          Text(
+            'Mientras las alertas esten activas, Android mostrara una '
+            'notificacion fija de Cauce en segundo plano. Es un '
+            'requisito del sistema para poder avisar con la app '
+            'cerrada.',
+            style: const TextStyle(
+              fontFamily: CauceTheme.bodyFont,
+              fontSize: 11,
+              height: 1.4,
+              color: CauceColors.creamTertiary,
+            ),
           ),
         ],
       ),
@@ -505,7 +552,9 @@ class _AlertSwitch extends StatelessWidget {
   final String title;
   final String subtitle;
   final bool value;
-  final ValueChanged<bool> onChanged;
+
+  /// null deshabilita el switch (operacion en vuelo).
+  final ValueChanged<bool>? onChanged;
 
   @override
   Widget build(BuildContext context) {

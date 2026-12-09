@@ -6,12 +6,16 @@ plugins {
 
 android {
     namespace = "edu.ccfjc.cauce_stream"
-    compileSdk = flutter.compileSdkVersion
+    // SDK 37: lo exige el plugin flutter_local_notifications 23.x
+    // (el compileSdk por defecto de Flutter se queda corto).
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        // Exigido por flutter_local_notifications 23.x (AAR metadata).
+        isCoreLibraryDesugaringEnabled = true
     }
 
     defaultConfig {
@@ -32,6 +36,11 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
     }
+}
+
+dependencies {
+    // Exigido por la AAR metadata de flutter_local_notifications 23.x.
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
 }
 
 kotlin {

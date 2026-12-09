@@ -72,6 +72,11 @@ class SessionController extends ChangeNotifier {
 
   bool get isAdmin => _user?.isAdmin ?? false;
 
+  /// true cuando la ultima carga de perfil fue denegada por
+  /// permisos (403): reintentarla en la misma sesion no cambiaria
+  /// el resultado, asi que la reconexion no debe volver a pedirlo.
+  bool _profileDenied = false;
+
   /// Restaura la sesion guardada al arrancar la aplicacion.
   Future<void> restore() async {
     _status = SessionStatus.initializing;

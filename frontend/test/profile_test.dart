@@ -130,11 +130,13 @@ void main() {
     expect(find.text('Sincronizacion Continua'), findsNothing);
 
     // Las opciones que permanecen.
-    expect(find.text('Alertas de Red Local'), findsOneWidget);
     expect(find.text('Actualizar PIN de Seguridad'), findsOneWidget);
     expect(find.text('Editar nombre y correo'), findsOneWidget);
     expect(find.text('Cerrar Sesion'), findsOneWidget);
     expect(find.text('Cerrar Sesion Activa'), findsNothing);
+    // La seccion "Alertas de Desconexion" es exclusiva del movil
+    // (notificaciones del sistema): en escritorio no se pinta.
+    expect(find.text('Alertas de Desconexion'), findsNothing);
 
     session.dispose();
   });
