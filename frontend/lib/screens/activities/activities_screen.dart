@@ -424,6 +424,7 @@ class _EventCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final now = DateTime.now();
+    final timeLines = _timeLines(event.createdAt, now);
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -482,15 +483,20 @@ class _EventCard extends StatelessWidget {
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
-                        Text(
-                          _timeLabel(event.createdAt, now),
-                          style: TextStyle(
-                            fontFamily: CauceTheme.bodyFont,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: _accent,
+                        for (var i = 0; i < timeLines.length; i++)
+                          Text(
+                            timeLines[i],
+                            style: TextStyle(
+                              fontFamily: CauceTheme.bodyFont,
+                              fontSize: i == 0 ? 12 : 11,
+                              fontWeight: i == 0
+                                  ? FontWeight.w700
+                                  : FontWeight.w400,
+                              color: i == 0
+                                  ? _accent
+                                  : CauceColors.peachOnSurfaceVariant,
+                            ),
                           ),
-                        ),
                         Text(
                           event.relativeTime(now),
                           style: TextStyle(
@@ -549,15 +555,16 @@ class _EventCard extends StatelessWidget {
     );
   }
 
-  /// Hora local del evento: `14:05` el mismo dia; fecha corta antes.
-  String _timeLabel(DateTime createdAt, DateTime now) {
+  /// Lineas de tiempo de la tarjeta: el mismo dia solo la hora
+  /// (`14:05`); en dias anteriores fecha y hora, para poder leer la
+  /// hora exacta sin calcularla desde el transcurrido.
+  List<String> _timeLines(DateTime createdAt, DateTime now) {
     final local = createdAt.toLocal();
     final today = DateTime(now.year, now.month, now.day);
-    if (!local.isBefore(today)) {
-      String two(int n) => n.toString().padLeft(2, '0');
-      return '${two(local.hour)}:${two(local.minute)}';
-    }
-    return shortLocalDate(local);
+    String two(int n) => n.toString().padLeft(2, '0');
+    final hour = '${two(local.hour)}:${two(local.minute)}';
+    if (!local.isBefore(today)) return [hour];
+    return [shortLocalDate(local), hour];
   }
 
   String _contentDescription() {

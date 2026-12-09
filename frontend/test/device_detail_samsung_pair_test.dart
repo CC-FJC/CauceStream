@@ -133,7 +133,7 @@ void main() {
       find.text('Vinculada como "MAKER-SERVER"'),
     ).dy;
     final dangerY = tester.getTopLeft(
-      find.text('Eliminar Dispositivo del Inventario'),
+      find.text('Eliminar Dispositivo'),
     ).dy;
     expect(
       tarjetaY,

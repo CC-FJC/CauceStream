@@ -32,7 +32,7 @@ import 'package:cauce_stream/services/user_service.dart';
 import 'package:cauce_stream/session/session_controller.dart';
 import 'package:cauce_stream/session/token_storage.dart';
 
-const _deleteButtonLabel = 'Eliminar Dispositivo del Inventario';
+const _deleteButtonLabel = 'Eliminar Dispositivo';
 
 Map<String, dynamic> _device() => {
       'id': 1,

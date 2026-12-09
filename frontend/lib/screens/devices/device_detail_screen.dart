@@ -1322,7 +1322,7 @@ class _TelemetryCardState extends State<_TelemetryCard> {
       ('Direccion IP', device.ipAddress ?? 'No reportada'),
       ('Identificador', device.deviceUid),
       ('Tipo', device.type),
-      ('MAC (Wake-on-LAN)', device.macAddress ?? 'No reportada'),
+      ('MAC', device.macAddress ?? 'No reportada'),
       ('Puerto', device.port?.toString() ?? 'Sin definir'),
       ('Ultima conexion', device.relativeLastSeen ?? 'Sin latidos'),
     ];
@@ -1447,8 +1447,7 @@ class _TelemetryCardState extends State<_TelemetryCard> {
                                   'inventario de la sala junto con su '
                                   'historial de cambios. Esta accion '
                                   'no se puede deshacer.',
-                              buttonLabel:
-                                  'Eliminar Dispositivo del Inventario',
+                              buttonLabel: 'Eliminar Dispositivo',
                               onDelete: widget.onDelete,
                             ),
                           ],

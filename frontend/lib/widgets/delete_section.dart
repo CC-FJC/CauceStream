@@ -72,7 +72,7 @@ class DeleteSection extends StatelessWidget {
               ),
               padding: const EdgeInsets.symmetric(vertical: 10),
             ),
-            icon: const Icon(Icons.delete_forever, size: 20),
+            icon: const Icon(Icons.delete_forever, size: 24),
             label: Text(buttonLabel),
           ),
         ],
