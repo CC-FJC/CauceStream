@@ -11,6 +11,9 @@
 /// `content.manage`.
 library;
 
+import 'dart:async';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -44,6 +47,13 @@ class MediaDetailScreen extends StatefulWidget {
 class _MediaDetailScreenState extends State<MediaDetailScreen> {
   Future<Uint8List?>? _preview;
 
+  /// Medio editado desde esta vista (respuesta del PATCH): manda
+  /// sobre el snapshot recibido por argumento hasta que la
+  /// biblioteca compartida se refresque.
+  Media? _localMedia;
+
+  Media get _current => _localMedia ?? widget.media;
+
   @override
   void initState() {
     super.initState();
@@ -55,6 +65,30 @@ class _MediaDetailScreenState extends State<MediaDetailScreen> {
         size: ThumbnailSize.detail,
       );
     }
+  }
+
+  /// Edicion de metadatos (PATCH /api/media/{id}): nombre siempre;
+  /// direccion solo para enlaces. El dialogo devuelve el medio
+  /// actualizado; aqui se adopta y se revalida la biblioteca para
+  /// que la lista refleje el nombre nuevo.
+  Future<void> _openEditDialog() async {
+    final edited = await showDialog<Media>(
+      context: context,
+      builder: (_) => _EditMediaDialog(media: _current),
+    );
+    if (edited == null || !mounted) return;
+    setState(() {
+      _localMedia = edited;
+      // La clave del caché incluye updated_at: la vista previa se
+      // rearma con el medio actualizado.
+      if (edited.isImage) {
+        _preview = context
+            .read<MediaLibraryController>()
+            .thumbnails
+            .thumbnail(edited, size: ThumbnailSize.detail);
+      }
+    });
+    unawaited(context.read<MediaLibraryController>().refresh());
   }
 
   Future<void> _confirmDelete() async {
@@ -129,7 +163,7 @@ class _MediaDetailScreenState extends State<MediaDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final media = widget.media;
+    final media = _current;
     final canManage = canManageContent(context);
     return Scaffold(
       backgroundColor: CauceColors.creamSurface,
@@ -158,7 +192,11 @@ class _MediaDetailScreenState extends State<MediaDetailScreen> {
                     children: [
                       _PreviewCard(media: media, preview: _preview),
                       const SizedBox(height: 16),
-                      _MetadataCard(media: media, onCopyUrl: _copyUrl),
+                      _MetadataCard(
+                        media: media,
+                        onCopyUrl: _copyUrl,
+                        onEdit: canManage ? _openEditDialog : null,
+                      ),
                       if (canManage) ...[
                         const SizedBox(height: 16),
                         FilledButton.icon(
@@ -398,10 +436,14 @@ class _PreviewError extends StatelessWidget {
 }
 
 class _MetadataCard extends StatelessWidget {
-  const _MetadataCard({required this.media, required this.onCopyUrl});
+  const _MetadataCard({required this.media, required this.onCopyUrl, this.onEdit});
 
   final Media media;
   final ValueChanged<String> onCopyUrl;
+
+  /// Edicion de nombre (y direccion para enlaces): null la oculta
+  /// (`content.manage`); el 403 del servidor es la red de seguridad.
+  final VoidCallback? onEdit;
 
   String _formatDate(DateTime date) {
     final local = date.toLocal();
@@ -431,11 +473,11 @@ class _MetadataCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Row(
+          Row(
             children: [
-              Icon(Icons.tune, size: 20, color: CauceColors.creamSecondary),
-              SizedBox(width: 6),
-              Text(
+              const Icon(Icons.tune, size: 20, color: CauceColors.creamSecondary),
+              const SizedBox(width: 6),
+              const Text(
                 'Metadatos',
                 style: TextStyle(
                   fontFamily: CauceTheme.displayFont,
@@ -444,6 +486,14 @@ class _MetadataCard extends StatelessWidget {
                   color: CauceColors.creamOnSurface,
                 ),
               ),
+              const Spacer(),
+              if (onEdit != null)
+                IconButton(
+                  tooltip: 'Editar nombre y enlace',
+                  icon: const Icon(Icons.edit, size: 18),
+                  color: CauceColors.teal,
+                  onPressed: onEdit,
+                ),
             ],
           ),
           const SizedBox(height: 12),
@@ -1055,6 +1105,152 @@ class _SurfaceChip extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Dialogo de edicion de un medio (PATCH /api/media/{id}): nombre
+/// siempre; direccion del enlace solo cuando el medio es de tipo url
+/// (los archivos subidos no tienen direccion editable). Los errores
+/// del servidor quedan dentro del dialogo; con exito hace pop con el
+/// medio actualizado (la pantalla lo adopta y revalida la
+/// biblioteca).
+class _EditMediaDialog extends StatefulWidget {
+  const _EditMediaDialog({required this.media});
+
+  final Media media;
+
+  @override
+  State<_EditMediaDialog> createState() => _EditMediaDialogState();
+}
+
+class _EditMediaDialogState extends State<_EditMediaDialog> {
+  late final TextEditingController _nameController;
+  late final TextEditingController _urlController;
+
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameController = TextEditingController(text: widget.media.name);
+    _urlController = TextEditingController(text: widget.media.externalUrl ?? '');
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _urlController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    final name = _nameController.text.trim();
+    final url = _urlController.text.trim();
+    if (name.isEmpty) {
+      setState(() => _error = 'El nombre no puede quedar vacio.');
+      return;
+    }
+    if (widget.media.isUrl) {
+      final parsed = Uri.tryParse(url);
+      final valid =
+          parsed != null &&
+          (parsed.scheme == 'http' || parsed.scheme == 'https');
+      if (!valid) {
+        setState(
+          () => _error = 'Introduce una direccion http/https valida.',
+        );
+        return;
+      }
+    }
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final service = context.read<MediaLibraryController>().service;
+      final edited = await service.updateMedia(
+        widget.media.id,
+        name: name,
+        url: widget.media.isUrl ? url : null,
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop(edited);
+    } on ApiException catch (e) {
+      setState(() {
+        _saving = false;
+        _error = e.isAuthError
+            ? 'No tienes permiso para editar este medio.'
+            : e.message;
+      });
+    } catch (_) {
+      setState(() {
+        _saving = false;
+        _error = 'No se pudo guardar el cambio.';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: CauceColors.cream,
+      title: const Text(
+        'Editar Medio',
+        style: TextStyle(
+          fontFamily: CauceTheme.displayFont,
+          fontWeight: FontWeight.w700,
+          color: CauceColors.maroon,
+        ),
+      ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            controller: _nameController,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: const InputDecoration(labelText: 'Nombre'),
+          ),
+          const SizedBox(height: 12),
+          if (widget.media.isUrl) ...[
+            TextField(
+              controller: _urlController,
+              keyboardType: TextInputType.url,
+              autocorrect: false,
+              decoration: const InputDecoration(
+                labelText: 'Direccion del enlace',
+                hintText: 'https://...',
+              ),
+            ),
+            const SizedBox(height: 4),
+            const Text(
+              'El servidor nunca descarga el enlace; solo guarda la direccion.',
+              style: TextStyle(
+                fontFamily: CauceTheme.bodyFont,
+                fontSize: 11,
+                color: CauceColors.creamOnSurfaceVariant,
+              ),
+            ),
+          ],
+          if (_error != null) ...[
+            const SizedBox(height: 8),
+            Text(_error!, style: const TextStyle(color: CauceColors.error)),
+          ],
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.of(context).pop(),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          onPressed: _saving ? null : _save,
+          child: const Text('Guardar'),
+        ),
+      ],
     );
   }
 }

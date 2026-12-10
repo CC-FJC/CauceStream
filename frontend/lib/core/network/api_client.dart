@@ -58,6 +58,15 @@ class ApiClient {
   /// grande tarda mas que una peticion JSON normal.
   static const Duration uploadTimeout = Duration(seconds: 120);
 
+  /// Timeout de subida escalado por tamano: el piso de [uploadTimeout]
+  /// mas un margen a tasa lenta (512 KB/s garantizados). Un video de
+  /// 200 MB sobre Wi-Fi congestionado (~1.5 MB/s -> ~135 s) no debe
+  /// abortar con un error enganoso de "servidor sin respuesta".
+  static Duration uploadTimeoutFor(int contentBytes) {
+    final slowSeconds = (contentBytes / (512 * 1024)).ceil();
+    return uploadTimeout + Duration(seconds: slowSeconds);
+  }
+
   Uri _uri(String path, [Map<String, String>? query]) {
     final cleanBase = baseUrl.endsWith('/')
         ? baseUrl.substring(0, baseUrl.length - 1)
@@ -137,12 +146,18 @@ class ApiClient {
   /// [onProgress] recibe (bytes enviados, total) mientras el cuerpo
   /// viaja por la LAN: la UI de subida lo usa para su barra de
   /// progreso.
+  ///
+  /// [sendWith] permite enviar con un cliente http DEDICADO (por
+  /// subida) en lugar del compartido de la app: asi cancelar cierra
+  /// solo ese socket sin cortar el resto del trafico. El llamador es
+  /// dueno de su ciclo de vida (cerrarlo aborta el envio en curso).
   Future<dynamic> postMultipart(
     String path, {
     Map<String, String> fields = const {},
     List<http.MultipartFile> files = const [],
     Duration? timeout,
     void Function(int sent, int total)? onProgress,
+    http.Client? sendWith,
   }) async {
     final uri = _uri(path);
     http.Response response;
@@ -155,7 +170,7 @@ class ApiClient {
       if (token != null && token.isNotEmpty) {
         request.headers['Authorization'] = 'Bearer $token';
       }
-      response = await _client
+      response = await (sendWith ?? _client)
           .send(request)
           .then(http.Response.fromStream)
           .timeout(timeout ?? uploadTimeout);

@@ -190,6 +190,87 @@ async def test_url_media_has_no_file(client, admin):
     assert response.status_code == 404
 
 
+# --- Edition (PATCH) ---
+
+
+async def test_patch_renames_upload_and_keeps_type(client, admin, db_session):
+    token = await login(client, ADMIN_EMAIL, ADMIN_PASSWORD)
+    created = (await upload(
+        client, token, filename="portada.png", content=PNG_BYTES,
+        mime="image/png", name="Portada original",
+    )).json()
+
+    response = await client.patch(
+        f"/api/media/{created['id']}",
+        json={"name": "Portada renombrada"},
+        headers=bearer(token),
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["name"] == "Portada renombrada"
+    assert body["media_type"] == "image"
+    assert body["storage_key"] == created["storage_key"]
+
+    record = await db_session.get(Media, created["id"])
+    assert record.name == "Portada renombrada"
+    assert record.storage_key == created["storage_key"]  # binary untouched
+
+
+async def test_patch_edits_url_address_and_name(client, admin, db_session):
+    token = await login(client, ADMIN_EMAIL, ADMIN_PASSWORD)
+    created = (await register_url(client, token)).json()
+
+    response = await client.patch(
+        f"/api/media/{created['id']}",
+        json={"name": "Enlace renombrado", "url": "https://example.com/v2"},
+        headers=bearer(token),
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["name"] == "Enlace renombrado"
+    assert body["external_url"] == "https://example.com/v2"
+
+    record = await db_session.get(Media, created["id"])
+    assert record.external_url == "https://example.com/v2"
+    assert stored_files() == []
+
+
+async def test_patch_rejects_url_for_upload_media(client, admin):
+    token = await login(client, ADMIN_EMAIL, ADMIN_PASSWORD)
+    created = (await upload(
+        client, token, filename="sin_url.png", content=PNG_BYTES,
+        mime="image/png",
+    )).json()
+
+    response = await client.patch(
+        f"/api/media/{created['id']}",
+        json={"url": "https://example.com/not-applicable"},
+        headers=bearer(token),
+    )
+    assert response.status_code == 409
+
+
+async def test_patch_missing_media_is_404(client, admin):
+    token = await login(client, ADMIN_EMAIL, ADMIN_PASSWORD)
+    response = await client.patch(
+        "/api/media/999999", json={"name": "Nadie"}, headers=bearer(token)
+    )
+    assert response.status_code == 404
+
+
+async def test_patch_requires_content_manage(client, admin, mediator):
+    admin_token = await login(client, ADMIN_EMAIL, ADMIN_PASSWORD)
+    mediator_token = await login(client, MEDIATOR_EMAIL, MEDIATOR_PASSWORD)
+    created = (await register_url(client, admin_token, name="De admin")).json()
+
+    forbidden = await client.patch(
+        f"/api/media/{created['id']}",
+        json={"name": "Intento mediador"},
+        headers=bearer(mediator_token),
+    )
+    assert forbidden.status_code == 403
+
+
 # --- Deletion ---
 
 

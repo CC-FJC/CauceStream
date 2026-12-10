@@ -1,9 +1,8 @@
 /// Pantalla de Inicio.
 ///
 /// El inventario de dispositivos, sus estados y las metricas provienen
-/// de la API ([DevicesController]). La seccion de actividad reciente
-/// sigue usando datos estaticos de demostracion hasta que el backend
-/// exponga un modulo de eventos visible para el mediador.
+/// de la API ([DevicesController]). La biblioteca resuelve el medio en
+/// reproduccion que cada dispositivo reporta por heartbeat.
 library;
 
 import 'package:flutter/material.dart';
@@ -14,7 +13,6 @@ import '../../controllers/devices_controller.dart';
 import '../../controllers/media_library_controller.dart';
 import '../../core/theme/cauce_colors.dart';
 import '../../core/theme/cauce_theme.dart';
-import '../../data/demo_data.dart';
 import '../../models/device.dart';
 import '../../models/media.dart';
 import '../../widgets/cauce_headers.dart';
@@ -111,8 +109,6 @@ class _HomeScreenState extends State<HomeScreen> {
                                 : null,
                             onRetry: () => controller.refresh(),
                           ),
-                          const SizedBox(height: 24),
-                          const _RecentActivitySection(),
                         ],
                       ),
                     ),
@@ -777,119 +773,3 @@ class _StationRow extends StatelessWidget {
   }
 }
 
-class _RecentActivitySection extends StatelessWidget {
-  const _RecentActivitySection();
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          children: [
-            const Text(
-              'ACTIVIDAD RECIENTE',
-              style: TextStyle(
-                fontFamily: CauceTheme.displayFont,
-                fontSize: 20,
-                fontWeight: FontWeight.w700,
-                color: CauceColors.peachOnSurface,
-              ),
-            ),
-            const Spacer(),
-            Text(
-              'Ultimos 30 min',
-              style: TextStyle(
-                fontFamily: CauceTheme.bodyFont,
-                fontSize: 12,
-                color: CauceColors.peachOnSurfaceVariant,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: CauceColors.peachSurfaceContainer,
-            borderRadius: BorderRadius.circular(26),
-          ),
-          child: Column(
-            children: [
-              for (var i = 0; i < DemoData.recentActivity.length; i++) ...[
-                if (i > 0) const SizedBox(height: 10),
-                _RecentActivityItem(item: DemoData.recentActivity[i]),
-              ],
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _RecentActivityItem extends StatelessWidget {
-  const _RecentActivityItem({required this.item});
-
-  final DemoActivity item;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: CauceColors.peachSurfaceContainerLow,
-        borderRadius: BorderRadius.circular(18),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 32,
-            height: 32,
-            decoration: BoxDecoration(
-              color: CauceColors.cream,
-              shape: BoxShape.circle,
-            ),
-            child: Icon(item.icon, size: 18, color: CauceColors.teal),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  item.title,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontFamily: CauceTheme.displayFont,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: CauceColors.peachOnSurface,
-                  ),
-                ),
-                Text(
-                  item.subtitle,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontFamily: CauceTheme.bodyFont,
-                    fontSize: 11,
-                    color: CauceColors.peachOnSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          Text(
-            item.relativeTime,
-            style: const TextStyle(
-              fontFamily: CauceTheme.bodyFont,
-              fontSize: 11,
-              color: CauceColors.peachOnSurfaceVariant,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}

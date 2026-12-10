@@ -8,7 +8,9 @@
 /// - Filtros (badge con el numero de filtros activos): abre el panel
 ///   inferior con todas las opciones de la seccion
 ///   ([showCauceFilterSheet]). Los filtros activos quedan resumidos
-///   como capsulas quitables dentro de la barra.
+///   como capsulas quitables dentro de la barra. Opcional: las
+///   pantallas cuyas pastillas rapidas cubren todos sus filtros
+///   ([CauceQuickFilterRow] debajo de la barra) no lo muestran.
 /// - Sin recarga: refrescar es el pull / scroll-arriba del
 ///   RefreshIndicator de cada pantalla; aqui no existe boton de
 ///   refresh.
@@ -30,14 +32,74 @@ class CauceActiveFilter {
   final VoidCallback onRemove;
 }
 
+/// Pastilla rapida del encabezado: aplica (o quita) un filtro con un
+/// toque. Solo icono (el significado va en [label] como tooltip y
+/// etiqueta de accesibilidad): mas compacto, caben todos los filtros
+/// de la pantalla. El estado lo conserva la pantalla; la pastilla
+/// solo lo refleja ([selected]) y alterna al presionar.
+class CauceQuickFilter {
+  const CauceQuickFilter({
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.iconColor,
+    this.selectedColor,
+  });
+
+  final IconData icon;
+
+  /// Tooltip y etiqueta de accesibilidad de la pastilla.
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  /// Color del icono sin seleccionar (null = tono del tema).
+  final Color? iconColor;
+
+  /// Fondo cuando esta seleccionada (null = acento naranja del tema).
+  final Color? selectedColor;
+}
+
+/// Fila de pastillas rapidas que se coloca bajo la barra de busqueda:
+/// una sola fila (desplazamiento horizontal cuando las pastillas no
+/// caben), una pastilla por filtro frecuente. Invisible cuando la
+/// pantalla no la alimenta.
+class CauceQuickFilterRow extends StatelessWidget {
+  const CauceQuickFilterRow({super.key, required this.filters});
+
+  final List<CauceQuickFilter> filters;
+
+  @override
+  Widget build(BuildContext context) {
+    if (filters.isEmpty) return const SizedBox.shrink();
+    return SizedBox(
+      height: 40,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            for (final filter in filters)
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: _QuickFilterChip(filter: filter),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class CauceFilterBar extends StatefulWidget {
   const CauceFilterBar({
     super.key,
     required this.searchHint,
     required this.onQueryChanged,
-    required this.onOpenFilters,
+    this.onOpenFilters,
     this.query = '',
     this.activeFilters = const [],
+    this.quickFilters = const [],
   });
 
   /// Hint del campo de busqueda expandido.
@@ -46,8 +108,10 @@ class CauceFilterBar extends StatefulWidget {
   /// Cada tecla: la pantalla aplica el filtro en vivo.
   final ValueChanged<String> onQueryChanged;
 
-  /// Apertura del panel de filtros de la seccion.
-  final VoidCallback onOpenFilters;
+  /// Apertura del panel de filtros de la seccion. Nulo cuando las
+  /// pastillas rapidas ya cubren todos los filtros: el boton no se
+  /// muestra (la biblioteca de medios lo vive asi).
+  final VoidCallback? onOpenFilters;
 
   /// Query vigente (duena: la pantalla). Si llega vacio tras editar,
   /// la barra colapsa de nuevo.
@@ -55,6 +119,10 @@ class CauceFilterBar extends StatefulWidget {
 
   /// Filtros activos: badge del boton Filtros y capsulas resumen.
   final List<CauceActiveFilter> activeFilters;
+
+  /// Pastillas rapidas de primera linea (junto a la lupa): los
+  /// filtros mas frecuentes de la seccion, solo icono.
+  final List<CauceQuickFilter> quickFilters;
 
   @override
   State<CauceFilterBar> createState() => _CauceFilterBarState();
@@ -108,6 +176,7 @@ class _CauceFilterBarState extends State<CauceFilterBar> {
 
   Widget _collapsed() {
     final filters = widget.activeFilters;
+    final quick = widget.quickFilters;
     return Row(
       children: [
         _roundButton(
@@ -115,13 +184,18 @@ class _CauceFilterBarState extends State<CauceFilterBar> {
           icon: Icons.search,
           onTap: _expand,
         ),
-        if (filters.isNotEmpty) ...[
+        if (quick.isNotEmpty || filters.isNotEmpty) ...[
           const SizedBox(width: 8),
           Expanded(
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: Row(
                 children: [
+                  for (final quickFilter in quick)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: _QuickFilterChip(filter: quickFilter),
+                    ),
                   for (final filter in filters)
                     Padding(
                       padding: const EdgeInsets.only(right: 8),
@@ -132,13 +206,15 @@ class _CauceFilterBarState extends State<CauceFilterBar> {
             ),
           ),
         ],
-        const SizedBox(width: 8),
-        _roundButton(
-          tooltip: 'Filtros',
-          icon: Icons.tune,
-          onTap: widget.onOpenFilters,
-          badge: filters.isEmpty ? null : filters.length,
-        ),
+        if (widget.onOpenFilters != null) ...[
+          const SizedBox(width: 8),
+          _roundButton(
+            tooltip: 'Filtros',
+            icon: Icons.tune,
+            onTap: widget.onOpenFilters!,
+            badge: filters.isEmpty ? null : filters.length,
+          ),
+        ],
       ],
     );
   }
@@ -259,6 +335,54 @@ class _CauceFilterBarState extends State<CauceFilterBar> {
                 ),
               ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Pastilla de filtro rapido: circulo con icono. Seleccionada, se
+/// pinta con el color del filtro y el icono en crema; sin seleccionar
+/// queda blanca. Toque alterno (aplicar/quitar).
+class _QuickFilterChip extends StatelessWidget {
+  const _QuickFilterChip({required this.filter});
+
+  final CauceQuickFilter filter;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: filter.label,
+      selected: filter.selected,
+      child: Tooltip(
+        message: filter.label,
+        child: Material(
+          color: filter.selected
+              ? (filter.selectedColor ?? CauceColors.peachPrimary)
+              : Colors.white.withValues(alpha: 0.85),
+          shape: CircleBorder(
+            side: BorderSide(
+              color: filter.selected
+                  ? Colors.transparent
+                  : Colors.black.withValues(alpha: 0.08),
+            ),
+          ),
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: filter.onTap,
+            child: SizedBox(
+              width: 40,
+              height: 40,
+              child: Icon(
+                filter.icon,
+                size: 20,
+                color: filter.selected
+                    ? Colors.white
+                    : (filter.iconColor ?? CauceColors.peachOnSurfaceVariant),
+              ),
+            ),
+          ),
         ),
       ),
     );

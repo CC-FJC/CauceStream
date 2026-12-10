@@ -16,10 +16,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import storage
 from app.core.config import get_settings
-from app.core.exceptions import NotFoundError
+from app.core.exceptions import ConflictError, NotFoundError
 from app.models import Media
 from app.repositories import MediaRepository
-from app.schemas.media import MediaUrlCreate
+from app.schemas.media import MediaUpdate, MediaUrlCreate
 
 logger = logging.getLogger(__name__)
 
@@ -107,6 +107,31 @@ class MediaService:
         if not path.is_file():
             raise NotFoundError(f"File for media {media_id} is missing on disk")
         return path
+
+    # --- Edition ---
+
+    async def update_media(self, media_id: int, payload: MediaUpdate) -> Media:
+        """Edit metadata only: display name for any medium; the address
+        only for url media (uploads have no editable address and the
+        type is immutable: a file never becomes a link here). The name
+        shown by live assignments resolves from this record, so it
+        reflects the change without touching anything else."""
+        media = await self._require_media(media_id)
+        if payload.name is not None:
+            media.name = payload.name.strip()[:255]
+        if payload.url is not None:
+            if media.media_type != "url":
+                raise ConflictError(
+                    f"Media {media_id} is a {media.media_type} upload: "
+                    "its address is not editable"
+                )
+            media.external_url = str(payload.url)
+        await self.session.commit()
+        # updated_at is server-generated (onupdate): the post-update
+        # lazy refresh can't run during response serialization, so the
+        # record is refreshed here, in the async context.
+        await self.session.refresh(media)
+        return media
 
     # --- Deletion ---
 

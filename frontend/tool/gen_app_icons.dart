@@ -9,10 +9,20 @@
 // - assets/icons/app_icon.png: cuadrado naranja con los trazos en
 //   blanco (fuente para Android legacy y web).
 // - assets/icons/app_icon_foreground.png: trazos blancos sobre
-//   transparente al 85% del lienzo; flutter_launcher_icons aplica un
-//   inset del 16%, dejandolos en ~58% (dentro de la zona segura del
-//   66% de los iconos adaptativos).
+//   transparente al 62% del lienzo.
 // - windows/runner/resources/app_icon.ico: multi-tamano (16-256).
+//
+// Geometria del icono adaptativo: lienzo 108dp, zona visible el
+// cuadrado central de 72dp y zona segura garantizada el circulo
+// central de 66dp. flutter_launcher_icons envuelve el foreground con
+// un inset del 16% (adaptive_icon_foreground_inset), asi que la tinta
+// al f% del PNG queda en f*0.68 del lienzo. El iso es cuadrado con
+// tinta hasta las esquinas: para que la diagonal quepe en el circulo
+// seguro se necesita f <= 66/(108*0.68*sqrt(2)) = 63.5%; usamos 62%
+// (45.5dp de lado, esquinas a 32.2dp del centro) para que tambien
+// quepa con respiro en las mascaras circulares de 72dp.
+// El legacy baja del 72% al 68% para que su diagonal (0.96) quepa en
+// la mascara circular de pantalla completa de los launchers legacy.
 
 import 'dart:io';
 
@@ -54,20 +64,22 @@ void main() {
 
   Directory('assets/icons').createSync(recursive: true);
 
-  // Icono base (1024x1024): naranja con los trazos en blanco al 72%.
+  // Icono base (1024x1024): naranja con los trazos en blanco al 68%.
   const legacySize = 1024;
   final legacy = Image(width: legacySize, height: legacySize, numChannels: 4);
   fill(legacy, color: orange);
-  final ls = (legacySize * 0.72).round();
+  final ls = (legacySize * 0.68).round();
   final legacyStrokes = scaleTo(strokes, ls);
   compositeImage(legacy, legacyStrokes,
       dstX: (legacySize - ls) ~/ 2, dstY: (legacySize - ls) ~/ 2);
   File('assets/icons/app_icon.png').writeAsBytesSync(encodePng(legacy));
 
-  // Foreground adaptativo (1024x1024, transparente) al 85%.
+  // Foreground adaptativo (1024x1024, transparente) al 62% (ver
+  // geometria en la cabecera: esquinas del iso dentro del circulo
+  // seguro de 66dp tras el inset del 16% de flutter_launcher_icons).
   const fgSize = 1024;
   final fg = Image(width: fgSize, height: fgSize, numChannels: 4);
-  final fs = (fgSize * 0.85).round();
+  final fs = (fgSize * 0.62).round();
   final fgStrokes = scaleTo(strokes, fs);
   compositeImage(fg, fgStrokes,
       dstX: (fgSize - fs) ~/ 2, dstY: (fgSize - fs) ~/ 2);

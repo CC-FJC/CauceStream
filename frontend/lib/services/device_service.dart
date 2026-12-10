@@ -101,15 +101,21 @@ class DeviceService {
   }
 
   /// Actualiza datos de registro de un dispositivo existente (PATCH).
-  /// El `type` selecciona el controlador de energia del servidor
+  /// Los campos vacios/null no viajan: nada se limpia a null (la IP y
+  /// la MAC son datos vivos que reporta el cliente). El `type`
+  /// selecciona el controlador de energia del servidor
   /// (google_tv/android_tv -> ADB desde el servidor; otro -> WebSocket).
   Future<Device> updateDevice(
     String deviceUid, {
+    String? name,
     String? type,
+    String? ipAddress,
     String? macAddress,
   }) async {
     final body = <String, dynamic>{
+      if (name != null && name.isNotEmpty) 'name': name,
       if (type != null && type.isNotEmpty) 'type': type,
+      if (ipAddress != null && ipAddress.isNotEmpty) 'ip_address': ipAddress,
       if (macAddress != null && macAddress.isNotEmpty) 'mac_address': macAddress,
     };
     final data = await _client.patch(

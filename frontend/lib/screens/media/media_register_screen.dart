@@ -8,7 +8,7 @@
 library;
 
 import 'dart:async';
-import 'dart:typed_data';
+import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -35,7 +35,11 @@ class _MediaRegisterScreenState extends State<MediaRegisterScreen> {
 
   int _sourceTab = 0; // 0 = archivo local, 1 = URL externa
 
-  Uint8List? _fileBytes;
+  /// Ruta del archivo elegido: NUNCA se cargan los bytes a memoria.
+  /// Con `withData: false` el selector entrega path + tamano
+  /// metadata; el envio streamea desde disco. Los videos grandes
+  /// (80-200 MB) ya no pueden reventar el heap del movil.
+  String? _filePath;
   String _fileName = '';
   int _fileSize = 0;
 
@@ -46,7 +50,24 @@ class _MediaRegisterScreenState extends State<MediaRegisterScreen> {
   bool _saving = false;
 
   /// Progreso de subida [0..1]; null cuando no hay envio en curso.
+  /// Arranca en 0 con el envio: la barra es determinada desde el
+  /// primer momento (antes esperaba el primer tick).
   double? _uploadProgress;
+
+  /// Bytes enviados y total del cuerpo: alimentan la etiqueta
+  /// "X de Y" junto al porcentaje.
+  int _sentBytes = 0;
+  int _totalBytes = 0;
+
+  /// true cuando el cuerpo ya llego al 100% y falta la respuesta del
+  /// servidor (escritura en disco + commit de la BD): fase
+  /// "Procesando en el servidor..." con barra indeterminada.
+  bool _serverProcessing = false;
+
+  /// true cuando el usuario pulso Cancelar: el fallo del envio se
+  /// silencia (aborto pedido, no un error de red que mostrar).
+  bool _uploadCancelled = false;
+
   String? _error;
 
   String? get _fileType => MediaService.mediaTypeForExtension(_fileName);
@@ -65,12 +86,27 @@ class _MediaRegisterScreenState extends State<MediaRegisterScreen> {
     final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: _allowedExtensions,
-      withData: true,
+      // Sin bytes en memoria: con videos de 80-200 MB la lectura
+      // completa al heap mataba la app (OOM "al elegir el archivo").
+      withData: false,
     );
     final file = result?.files.single;
-    if (file == null || file.bytes == null) return;
+    if (file == null) return; // selector cerrado sin elegir
+    final path = file.path;
+    if (path == null || path.isEmpty) {
+      setState(() =>
+          _error = 'No se pudo acceder al archivo en este dispositivo.');
+      return;
+    }
+    // Validacion inmediata con metadata (extension y limite de
+    // 200 MB): rechaza SIN leer un solo byte del archivo.
+    final validation = MediaService.validateUploadFile(file.name, file.size);
+    if (validation != null) {
+      setState(() => _error = validation);
+      return;
+    }
     setState(() {
-      _fileBytes = file.bytes;
+      _filePath = path;
       _fileName = file.name;
       _fileSize = file.size;
       // Nombre sugerido vacio: el servidor conserva el original.
@@ -79,6 +115,15 @@ class _MediaRegisterScreenState extends State<MediaRegisterScreen> {
       }
       _error = null;
     });
+  }
+
+  /// Aborta el envio en curso: cierra el socket de la subida (el
+  /// catch de _onSave restaura el formulario sin mostrar error,
+  /// porque el aborto lo pidio el usuario).
+  void _onCancelUpload() {
+    if (!_saving) return;
+    _uploadCancelled = true;
+    _service.cancelUpload();
   }
 
   /// Mensaje de error especifico para cada fallo clasificado por
@@ -112,13 +157,15 @@ class _MediaRegisterScreenState extends State<MediaRegisterScreen> {
 
     if (_sourceTab == 0) {
       // Validacion previa al envio: nada gasta la LAN si el backend
-      // iba a rechazarlo igual (extension o tamano).
-      final validation = MediaService.validateUploadFile(
-        _fileName,
-        _fileBytes?.length ?? _fileSize,
-      );
+      // iba a rechazarlo igual (extension o tamano). El tamano viene
+      // de la metadata del selector, no de leer el archivo.
+      final validation = MediaService.validateUploadFile(_fileName, _fileSize);
       if (validation != null) {
         setState(() => _error = validation);
+        return;
+      }
+      if (_filePath == null) {
+        setState(() => _error = 'Selecciona un archivo antes de guardar.');
         return;
       }
     } else {
@@ -141,20 +188,30 @@ class _MediaRegisterScreenState extends State<MediaRegisterScreen> {
 
     setState(() {
       _saving = true;
-      _uploadProgress = null;
+      _uploadProgress = 0.0;
+      _sentBytes = 0;
+      _totalBytes = 0;
+      _serverProcessing = false;
+      _uploadCancelled = false;
       _error = null;
     });
     try {
       final Media created;
       if (_sourceTab == 0) {
         created = await _service.uploadFile(
-          bytes: _fileBytes!,
+          filePath: _filePath!,
           filename: _fileName,
           mediaType: _fileType!,
           name: name.isEmpty ? null : name,
           onProgress: (sent, total) {
             if (!mounted || total <= 0) return;
-            setState(() => _uploadProgress = sent / total);
+            setState(() {
+              _uploadProgress = sent / total;
+              _sentBytes = sent;
+              _totalBytes = total;
+              // 100% enviado: queda esperar al servidor.
+              if (sent >= total) _serverProcessing = true;
+            });
           },
         );
       } else {
@@ -176,12 +233,31 @@ class _MediaRegisterScreenState extends State<MediaRegisterScreen> {
       Navigator.of(context).pop();
     } on ApiException catch (e) {
       if (!mounted) return;
+      if (_uploadCancelled) {
+        // Aborto pedido por el usuario: el formulario vuelve sin
+        // mensaje de error (la subida se detuvo a propositito).
+        setState(() {
+          _saving = false;
+          _uploadProgress = null;
+          _serverProcessing = false;
+        });
+        return;
+      }
       setState(() {
         _saving = false;
         _uploadProgress = null;
+        _serverProcessing = false;
         _error = _errorMessageFor(e);
       });
     }
+  }
+
+  /// Etiqueta legible de bytes: MB con un decimal desde el mega,
+  /// KB antes.
+  String _sizeLabel(int bytes) {
+    const mb = 1024 * 1024;
+    if (bytes >= mb) return '${(bytes / mb).toStringAsFixed(1)} MB';
+    return '${(bytes / 1024).toStringAsFixed(0)} KB';
   }
 
   @override
@@ -221,7 +297,7 @@ class _MediaRegisterScreenState extends State<MediaRegisterScreen> {
                       const SizedBox(height: 12),
                       if (_sourceTab == 0)
                         _FilePanel(
-                          bytes: _fileBytes,
+                          filePath: _filePath,
                           fileName: _fileName,
                           fileSize: _fileSize,
                           mediaType: _fileType,
@@ -236,7 +312,23 @@ class _MediaRegisterScreenState extends State<MediaRegisterScreen> {
                         ),
                       const SizedBox(height: 16),
                       if (_saving) ...[
-                        if (_sourceTab == 0 && _uploadProgress != null) ...[
+                        if (_sourceTab == 0 && _serverProcessing) ...[
+                          Text(
+                            'Procesando en el servidor...',
+                            style: const TextStyle(
+                              fontFamily: CauceTheme.bodyFont,
+                              fontSize: 12,
+                              color: CauceColors.creamOnSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          const LinearProgressIndicator(
+                            minHeight: 6,
+                            backgroundColor:
+                                CauceColors.creamSurfaceContainerHigh,
+                            color: CauceColors.creamPrimary,
+                          ),
+                        ] else if (_sourceTab == 0) ...[
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
@@ -259,6 +351,16 @@ class _MediaRegisterScreenState extends State<MediaRegisterScreen> {
                               ),
                             ],
                           ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '${_sizeLabel(_sentBytes)} de '
+                            '${_sizeLabel(_totalBytes)}',
+                            style: const TextStyle(
+                              fontFamily: CauceTheme.bodyFont,
+                              fontSize: 11,
+                              color: CauceColors.creamOnSurfaceVariant,
+                            ),
+                          ),
                           const SizedBox(height: 6),
                           LinearProgressIndicator(
                             minHeight: 6,
@@ -266,6 +368,20 @@ class _MediaRegisterScreenState extends State<MediaRegisterScreen> {
                             backgroundColor:
                                 CauceColors.creamSurfaceContainerHigh,
                             color: CauceColors.creamPrimary,
+                          ),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: TextButton(
+                              onPressed: _onCancelUpload,
+                              style: TextButton.styleFrom(
+                                foregroundColor: CauceColors.error,
+                                textStyle: const TextStyle(
+                                  fontFamily: CauceTheme.bodyFont,
+                                  fontSize: 12,
+                                ),
+                              ),
+                              child: const Text('Cancelar subida'),
+                            ),
                           ),
                         ] else ...[
                           const LinearProgressIndicator(
@@ -441,7 +557,7 @@ class _SourceTabButton extends StatelessWidget {
 
 class _FilePanel extends StatelessWidget {
   const _FilePanel({
-    required this.bytes,
+    required this.filePath,
     required this.fileName,
     required this.fileSize,
     required this.mediaType,
@@ -449,7 +565,9 @@ class _FilePanel extends StatelessWidget {
     required this.onPick,
   });
 
-  final Uint8List? bytes;
+  /// Ruta del archivo elegido (sin bytes en memoria: el envio
+  /// streamea desde disco).
+  final String? filePath;
   final String fileName;
   final int fileSize;
   final String? mediaType;
@@ -478,19 +596,22 @@ class _FilePanel extends StatelessWidget {
       ),
       child: Column(
         children: [
-          if (bytes != null && mediaType == 'image') ...[
+          if (filePath != null && mediaType == 'image') ...[
             ClipRRect(
               borderRadius: BorderRadius.circular(12),
-              child: Image.memory(
-                bytes!,
+              // cacheWidth: decode acotado de la imagen; el archivo
+              // nunca se carga completo a memoria.
+              child: Image.file(
+                File(filePath!),
                 height: 160,
                 width: double.infinity,
                 fit: BoxFit.cover,
+                cacheWidth: 720,
                 errorBuilder: (_, _, _) => const _FilePlaceholder(),
               ),
             ),
             const SizedBox(height: 12),
-          ] else if (bytes != null && mediaType == 'video') ...[
+          ] else if (filePath != null && mediaType == 'video') ...[
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
@@ -596,7 +717,7 @@ class _FilePanel extends StatelessWidget {
             ),
             icon: const Icon(Icons.add_photo_alternate, size: 20),
             label: Text(
-              bytes == null ? 'Explorar Archivo' : 'Cambiar Archivo',
+              filePath == null ? 'Explorar Archivo' : 'Cambiar Archivo',
               style: const TextStyle(
                 fontFamily: CauceTheme.bodyFont,
                 fontSize: 14,

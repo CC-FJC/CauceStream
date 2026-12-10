@@ -3,12 +3,17 @@
 /// La lista y el estado de cada dispositivo (conectividad + estado
 /// operativo) provienen de GET /api/devices a traves de
 /// [DevicesController]. La busqueda (en vivo) y los filtros de estado
-/// y tipo aplican en memoria; las acciones por tarjeta todavia no
-/// estan conectadas a la API. El Control Maestro usa el endpoint
+/// y tipo aplican en memoria. Cada tarjeta expone acciones rapidas:
+/// cambio de contenido (PUT /api/devices/{uid}/assignment via el
+/// selector de biblioteca) y energia (POST /api/devices/{uid}/power),
+/// con el resultado reportado en snackbar y el estado real llegando
+/// por el sondeo del heartbeat. El Control Maestro usa el endpoint
 /// maestro POST/GET /api/room/power (ver backend/docs/room_master.md):
 /// enciende/apaga todos los dispositivos del inventario verificando
 /// el PIN del operador.
 library;
+
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -18,6 +23,7 @@ import '../../controllers/devices_controller.dart';
 import '../../controllers/media_library_controller.dart';
 import '../../controllers/room_controller.dart';
 import '../../core/capabilities.dart';
+import '../../core/network/api_exception.dart';
 import '../../core/theme/cauce_colors.dart';
 import '../../core/theme/cauce_theme.dart';
 import '../../models/device.dart';
@@ -26,6 +32,7 @@ import '../../models/room_power.dart';
 import '../../widgets/cauce_filter_bar.dart';
 import '../../widgets/cauce_headers.dart';
 import '../../widgets/identity_widgets.dart';
+import '../../widgets/media_picker_sheet.dart';
 import '../../widgets/organic_background.dart';
 import '../../widgets/stale_data_notice.dart';
 
@@ -37,13 +44,18 @@ enum _DeviceStatusFilter { any, activos, espera, desconectados }
 /// Filtro por tipo de dispositivo sobre `device.type` (tipos del
 /// vocabulario de registro: TV, visor VR, tablet; el resto cae en
 /// "otros").
-enum _DeviceTypeFilter { any, tv, vr, tablet, other }
+enum _DeviceTypeFilter { any, tv, vr, tablet, pc, linux, other }
 
 bool _matchesType(String type, _DeviceTypeFilter filter) {
   final t = type.trim().toLowerCase();
   final isTv = t.contains('tv');
   final isVr = t == 'visor_vr' || t == 'vr';
   final isTablet = t.contains('tablet');
+  // Raspberry Pi cuenta como Linux (mismo comportamiento en el
+  // servidor): una sola pastilla cubre ambas.
+  final isLinux =
+      t.contains('linux') ||
+      t.contains('raspberry');
   switch (filter) {
     case _DeviceTypeFilter.any:
       return true;
@@ -53,8 +65,12 @@ bool _matchesType(String type, _DeviceTypeFilter filter) {
       return isVr;
     case _DeviceTypeFilter.tablet:
       return isTablet;
+    case _DeviceTypeFilter.pc:
+      return t.contains('pc') || t.contains('computador');
+    case _DeviceTypeFilter.linux:
+      return isLinux;
     case _DeviceTypeFilter.other:
-      return !isTv && !isVr && !isTablet;
+      return !isTv && !isVr && !isTablet && !isLinux;
   }
 }
 
@@ -87,14 +103,118 @@ class _DevicesScreenState extends State<DevicesScreen> {
     });
   }
 
-  void _notAvailable(BuildContext context) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text(
-          'Las operaciones sobre dispositivos llegan en una fase posterior.',
-        ),
+  /// Uid del dispositivo con un comando de energia en vuelo: los
+  /// botones de power de esa tarjeta se bloquean y muestran progreso
+  /// (sin estado optimista; el estado real lo trae el sondeo).
+  String? _powerBusyUid;
+
+  /// Abre el selector de contenido compartido (el mismo sheet del
+  /// detalle) para reasignar el medio de este dispositivo sin salir
+  /// de la lista.
+  Future<void> _changeContent(Device device) async {
+    final library = context.read<MediaLibraryController>();
+    // Si la biblioteca aun carga, se espera aqui; si ya esta lista,
+    // no hay peticion nueva. Stale-while-revalidate: el sheet abre con
+    // lo cacheado y la biblioteca se revalida en vivo.
+    await library.ensureLoaded();
+    if (!mounted) return;
+    unawaited(library.refresh());
+    final currentId = context
+        .read<DevicesController>()
+        .assignmentOf(device.deviceUid)
+        ?.mediaId;
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: CauceColors.cream,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetContext) => MediaPickerSheet(
+        currentMediaId: currentId,
+        thumbnails: library.thumbnails,
+        isVrHeadset: device.isVrHeadset,
+        onSelected: (media, displayMode) {
+          Navigator.of(sheetContext).pop();
+          _assign(device, media, displayMode);
+        },
       ),
     );
+  }
+
+  Future<void> _assign(Device device, Media media, String? displayMode) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final service = context.read<DevicesController>().assignmentService;
+    if (service == null) return;
+    try {
+      await service.assignMedia(
+        device.deviceUid,
+        media.id,
+        displayMode: displayMode,
+      );
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            '"${media.name}" asignado. Sincroniza cuando el dispositivo lo reporte.',
+          ),
+        ),
+      );
+    } on ApiException catch (e) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            e.isAuthError
+                ? 'No tienes permiso para asignar contenido.'
+                : e.message,
+          ),
+        ),
+      );
+    } catch (_) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('No se pudo asignar el contenido.'),
+        ),
+      );
+    }
+  }
+
+  /// Accion rapida de energia (POST /api/devices/{uid}/power): envia
+  /// la orden sin confirmacion intermedia y reporta el resultado en el
+  /// snackbar. Sin estado optimista: el cambio visible llega por el
+  /// sondeo del heartbeat.
+  Future<void> _sendPower(Device device, RoomPowerAction action) async {
+    if (_powerBusyUid != null) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final service = context.read<DevicesController>().service;
+    final actionName = action == RoomPowerAction.on ? 'Encender' : 'Apagar';
+    setState(() => _powerBusyUid = device.deviceUid);
+    try {
+      final result = await service.sendPowerCommand(
+        device.deviceUid,
+        action == RoomPowerAction.on ? 'on' : 'off',
+      );
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            result.success
+                ? '$actionName: ${result.detail.isEmpty ? 'comando ejecutado por ${result.method}' : result.detail}'
+                : '$actionName falló (${result.method}): ${result.detail}',
+          ),
+        ),
+      );
+    } on ApiException catch (e) {
+      messenger.showSnackBar(
+        SnackBar(content: Text(_powerErrorMessage(e))),
+      );
+    } catch (_) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('No se pudo enviar el comando al servidor.'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _powerBusyUid = null);
+    }
   }
 
   /// Confirmacion antes de disparar la orden maestra: afecta a toda
@@ -152,75 +272,6 @@ class _DevicesScreenState extends State<DevicesScreen> {
       }
       return _matchesType(d.type, _typeFilter);
     }).toList();
-  }
-
-  /// Panel de filtros de la seccion: estado operativo y tipo, con
-  /// conteos sobre el inventario completo. Las opciones aplican en
-  /// vivo; "Listo" cierra el panel.
-  Future<void> _openFilters() async {
-    final devices = context.read<DevicesController>().devices;
-    int countStatus(_DeviceStatusFilter filter) => devices
-        .where((d) {
-          switch (filter) {
-            case _DeviceStatusFilter.any:
-              return true;
-            case _DeviceStatusFilter.activos:
-              return d.isActive;
-            case _DeviceStatusFilter.espera:
-              return d.isStandby;
-            case _DeviceStatusFilter.desconectados:
-              return !d.isOnline;
-          }
-        })
-        .length;
-    int countType(_DeviceTypeFilter filter) =>
-        devices.where((d) => _matchesType(d.type, filter)).length;
-
-    await showCauceFilterSheet(
-      context,
-      children: (rebuild) => [
-        CauceFilterGroup<_DeviceStatusFilter>(
-          title: 'ESTADO',
-          choices: [
-            CauceFilterChoice(_DeviceStatusFilter.any, 'Todos los estados',
-                count: countStatus(_DeviceStatusFilter.any)),
-            CauceFilterChoice(_DeviceStatusFilter.activos, 'Activos',
-                count: countStatus(_DeviceStatusFilter.activos)),
-            CauceFilterChoice(_DeviceStatusFilter.espera, 'En espera',
-                count: countStatus(_DeviceStatusFilter.espera)),
-            CauceFilterChoice(
-                _DeviceStatusFilter.desconectados, 'Desconectados',
-                count: countStatus(_DeviceStatusFilter.desconectados)),
-          ],
-          selected: _statusFilter,
-          onSelected: (value) {
-            setState(() => _statusFilter = value);
-            rebuild();
-          },
-        ),
-        const SizedBox(height: 16),
-        CauceFilterGroup<_DeviceTypeFilter>(
-          title: 'TIPO',
-          choices: [
-            CauceFilterChoice(_DeviceTypeFilter.any, 'Todos los tipos',
-                count: countType(_DeviceTypeFilter.any)),
-            CauceFilterChoice(_DeviceTypeFilter.tv, 'Televisores',
-                count: countType(_DeviceTypeFilter.tv)),
-            CauceFilterChoice(_DeviceTypeFilter.vr, 'Visores VR',
-                count: countType(_DeviceTypeFilter.vr)),
-            CauceFilterChoice(_DeviceTypeFilter.tablet, 'Tablets',
-                count: countType(_DeviceTypeFilter.tablet)),
-            CauceFilterChoice(_DeviceTypeFilter.other, 'Otros',
-                count: countType(_DeviceTypeFilter.other)),
-          ],
-          selected: _typeFilter,
-          onSelected: (value) {
-            setState(() => _typeFilter = value);
-            rebuild();
-          },
-        ),
-      ],
-    );
   }
 
   @override
@@ -311,45 +362,157 @@ class _DevicesScreenState extends State<DevicesScreen> {
                                           'Buscar por nombre, tipo, UID o IP...',
                                       onQueryChanged: (value) =>
                                           setState(() => _query = value),
-                                      onOpenFilters: _openFilters,
-                                      activeFilters: [
-                                        if (_statusFilter !=
-                                            _DeviceStatusFilter.any)
-                                          CauceActiveFilter(
-                                            label: switch (_statusFilter) {
-                                              _DeviceStatusFilter.activos =>
-                                                'Activos',
-                                              _DeviceStatusFilter.espera =>
-                                                'En espera',
+                                      // Primera linea: el estado operativo
+                                      // (iconografia del Inicio); tocar
+                                      // la activa quita el filtro.
+                                      quickFilters: [
+                                        CauceQuickFilter(
+                                          icon: Icons.check_circle,
+                                          label: 'Activos',
+                                          selected: _statusFilter ==
+                                              _DeviceStatusFilter.activos,
+                                          onTap: () => setState(() {
+                                            _statusFilter =
+                                                _statusFilter ==
+                                                        _DeviceStatusFilter
+                                                            .activos
+                                                    ? _DeviceStatusFilter.any
+                                                    : _DeviceStatusFilter
+                                                          .activos;
+                                          }),
+                                          iconColor: CauceColors.success,
+                                          selectedColor: CauceColors.success,
+                                        ),
+                                        CauceQuickFilter(
+                                          icon: Icons.pause_circle_filled,
+                                          label: 'En espera',
+                                          selected: _statusFilter ==
+                                              _DeviceStatusFilter.espera,
+                                          onTap: () => setState(() {
+                                            _statusFilter =
+                                                _statusFilter ==
+                                                        _DeviceStatusFilter
+                                                            .espera
+                                                    ? _DeviceStatusFilter.any
+                                                    : _DeviceStatusFilter
+                                                          .espera;
+                                          }),
+                                          iconColor: CauceColors.alert,
+                                          selectedColor: CauceColors.alert,
+                                        ),
+                                        CauceQuickFilter(
+                                          icon: Icons.cancel,
+                                          label: 'Desconectados',
+                                          selected: _statusFilter ==
                                               _DeviceStatusFilter
-                                                    .desconectados =>
-                                                'Desconectados',
-                                              _DeviceStatusFilter.any => '',
-                                            },
-                                            onRemove: () => setState(
-                                              () => _statusFilter =
-                                                  _DeviceStatusFilter.any,
-                                            ),
-                                          ),
-                                        if (_typeFilter !=
-                                            _DeviceTypeFilter.any)
-                                          CauceActiveFilter(
-                                            label: switch (_typeFilter) {
-                                              _DeviceTypeFilter.tv =>
-                                                'Televisores',
-                                              _DeviceTypeFilter.vr =>
-                                                'Visores VR',
-                                              _DeviceTypeFilter.tablet =>
-                                                'Tablets',
-                                              _DeviceTypeFilter.other =>
-                                                'Otros',
-                                              _DeviceTypeFilter.any => '',
-                                            },
-                                            onRemove: () => setState(
-                                              () => _typeFilter =
-                                                  _DeviceTypeFilter.any,
-                                            ),
-                                          ),
+                                                  .desconectados,
+                                          onTap: () => setState(() {
+                                            _statusFilter =
+                                                _statusFilter ==
+                                                        _DeviceStatusFilter
+                                                            .desconectados
+                                                    ? _DeviceStatusFilter.any
+                                                    : _DeviceStatusFilter
+                                                          .desconectados;
+                                          }),
+                                          iconColor: CauceColors.error,
+                                          selectedColor: CauceColors.error,
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 12),
+                                    // Segunda linea: tipo de dispositivo,
+                                    // tambien solo iconos (el tooltip y
+                                    // la semantica conservan el nombre).
+                                    CauceQuickFilterRow(
+                                      filters: [
+                                        CauceQuickFilter(
+                                          icon: Icons.tv,
+                                          label: 'Televisores',
+                                          selected:
+                                              _typeFilter ==
+                                              _DeviceTypeFilter.tv,
+                                          onTap: () => setState(() {
+                                            _typeFilter =
+                                                _typeFilter ==
+                                                        _DeviceTypeFilter.tv
+                                                    ? _DeviceTypeFilter.any
+                                                    : _DeviceTypeFilter.tv;
+                                          }),
+                                        ),
+                                        CauceQuickFilter(
+                                          icon: Icons.view_in_ar,
+                                          label: 'Visores VR',
+                                          selected:
+                                              _typeFilter ==
+                                              _DeviceTypeFilter.vr,
+                                          onTap: () => setState(() {
+                                            _typeFilter =
+                                                _typeFilter ==
+                                                        _DeviceTypeFilter.vr
+                                                    ? _DeviceTypeFilter.any
+                                                    : _DeviceTypeFilter.vr;
+                                          }),
+                                        ),
+                                        CauceQuickFilter(
+                                          icon: Icons.tablet,
+                                          label: 'Tablets',
+                                          selected:
+                                              _typeFilter ==
+                                              _DeviceTypeFilter.tablet,
+                                          onTap: () => setState(() {
+                                            _typeFilter =
+                                                _typeFilter ==
+                                                        _DeviceTypeFilter
+                                                            .tablet
+                                                    ? _DeviceTypeFilter.any
+                                                    : _DeviceTypeFilter.tablet;
+                                          }),
+                                        ),
+                                        CauceQuickFilter(
+                                          icon: Icons.computer,
+                                          label: 'PC Windows',
+                                          selected:
+                                              _typeFilter ==
+                                              _DeviceTypeFilter.pc,
+                                          onTap: () => setState(() {
+                                            _typeFilter =
+                                                _typeFilter ==
+                                                        _DeviceTypeFilter.pc
+                                                    ? _DeviceTypeFilter.any
+                                                    : _DeviceTypeFilter.pc;
+                                          }),
+                                        ),
+                                        CauceQuickFilter(
+                                          icon: Icons.terminal,
+                                          label: 'Linux',
+                                          selected:
+                                              _typeFilter ==
+                                              _DeviceTypeFilter.linux,
+                                          onTap: () => setState(() {
+                                            _typeFilter =
+                                                _typeFilter ==
+                                                        _DeviceTypeFilter
+                                                            .linux
+                                                    ? _DeviceTypeFilter.any
+                                                    : _DeviceTypeFilter.linux;
+                                          }),
+                                        ),
+                                        CauceQuickFilter(
+                                          icon: Icons.category,
+                                          label: 'Otros',
+                                          selected:
+                                              _typeFilter ==
+                                              _DeviceTypeFilter.other,
+                                          onTap: () => setState(() {
+                                            _typeFilter =
+                                                _typeFilter ==
+                                                        _DeviceTypeFilter
+                                                            .other
+                                                    ? _DeviceTypeFilter.any
+                                                    : _DeviceTypeFilter.other;
+                                          }),
+                                        ),
                                       ],
                                     ),
                                     const SizedBox(height: 16),
@@ -410,7 +573,10 @@ class _DevicesScreenState extends State<DevicesScreen> {
         ),
       ];
     }
-    final devices = _filtered(controller.devices);
+    final devices = _filtered(controller.devices)
+      ..sort(
+        (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+      );
     if (controller.devices.isNotEmpty && devices.isEmpty) {
       return [
         const _NoticeCard(
@@ -434,7 +600,9 @@ class _DevicesScreenState extends State<DevicesScreen> {
         _DeviceCard(
           device: device,
           playing: playingMedia(device, library.media),
-          onAction: () => _notAvailable(context),
+          powerBusy: _powerBusyUid == device.deviceUid,
+          onChangeContent: () => _changeContent(device),
+          onPower: (action) => _sendPower(device, action),
         ),
         const SizedBox(height: 12),
       ],
@@ -765,11 +933,13 @@ class _MasterAction extends StatelessWidget {
   }
 }
 
-class _DeviceCard extends StatelessWidget {
+class _DeviceCard extends StatefulWidget {
   const _DeviceCard({
     required this.device,
     required this.playing,
-    required this.onAction,
+    required this.powerBusy,
+    required this.onChangeContent,
+    required this.onPower,
   });
 
   final Device device;
@@ -777,11 +947,31 @@ class _DeviceCard extends StatelessWidget {
   /// Medio en reproduccion resuelto contra la biblioteca; null si
   /// no reporta o la biblioteca no lo tiene.
   final Media? playing;
-  final VoidCallback onAction;
+
+  /// true mientras viaja el POST /power de este dispositivo: la
+  /// tarjeta muestra progreso en sus botones y los bloquea.
+  final bool powerBusy;
+
+  /// Abre el selector de contenido para reasignar el medio.
+  final VoidCallback onChangeContent;
+
+  /// Dispara la orden de energia ('on' | 'off') del dispositivo.
+  final ValueChanged<RoomPowerAction> onPower;
+
+  @override
+  State<_DeviceCard> createState() => _DeviceCardState();
+}
+
+class _DeviceCardState extends State<_DeviceCard> {
+  /// Acciones rapidas plegadas: la tarjeta muestra solo identidad,
+  /// contenido y estado; la flechita bajo el icono de estado despliega
+  /// la parte inferior con los botones (cambiar contenido / encender /
+  /// apagar).
+  bool _actionsExpanded = false;
 
   @override
   Widget build(BuildContext context) {
-    final offline = !device.isOnline;
+    final device = widget.device;
     return Material(
       color: Colors.white,
       borderRadius: BorderRadius.circular(16),
@@ -802,12 +992,12 @@ class _DeviceCard extends StatelessWidget {
                     height: 48,
                     padding: const EdgeInsets.all(8),
                     decoration: BoxDecoration(
-                      color: offline
+                      color: device.cauceStatus == CauceStatus.offline
                           ? CauceColors.peachErrorContainer
                           : CauceColors.peachSurfaceContainer,
                       borderRadius: BorderRadius.circular(16),
                     ),
-                    child: offline
+                    child: device.cauceStatus == CauceStatus.offline
                         ? const Icon(
                             Icons.tv_off,
                             size: 26,
@@ -835,80 +1025,72 @@ class _DeviceCard extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(height: 2),
-                        _subtitle(offline),
+                        _subtitle(),
                       ],
                     ),
                   ),
                   const SizedBox(width: 8),
-                  StatusChip(
-                    status: device.cauceStatus,
-                    label: device.statusLabel,
+                  Column(
+                    children: [
+                      _StatusIcon(status: device.cauceStatus),
+                      const SizedBox(height: 4),
+                      _ExpandCaret(
+                        expanded: _actionsExpanded,
+                        onTap: () => setState(
+                          () => _actionsExpanded = !_actionsExpanded,
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
-              const SizedBox(height: 14),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 8,
-                ),
-                decoration: BoxDecoration(
-                  color: offline
-                      ? CauceColors.peachErrorContainer.withValues(alpha: 0.4)
-                      : CauceColors.peachSurfaceContainerLow.withValues(
-                          alpha: 0.7,
+              // Parte inferior desplegable: los datos de conexion viven
+              // en el detalle; aqui solo las acciones rapidas.
+              AnimatedCrossFade(
+                duration: const Duration(milliseconds: 200),
+                sizeCurve: Curves.easeOut,
+                crossFadeState: _actionsExpanded
+                    ? CrossFadeState.showFirst
+                    : CrossFadeState.showSecond,
+                firstChild: Padding(
+                  padding: const EdgeInsets.only(top: 14),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: _QuickAction(
+                          icon: Icons.playlist_play,
+                          label: 'Cambiar contenido',
+                          onTap: widget.onChangeContent,
                         ),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      offline ? Icons.schedule : Icons.lan,
-                      size: 16,
-                      color: offline
-                          ? CauceColors.maroon
-                          : CauceColors.peachOnSurfaceVariant,
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        offline
-                            ? (device.relativeLastSeen == null
-                                  ? 'Nunca se ha comunicado'
-                                  : 'Ultimo latido ${device.relativeLastSeen}')
-                            : (device.ipAddress ?? 'IP no reportada'),
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontFamily: CauceTheme.displayFont,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
-                          color: CauceColors.peachOnSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                    if (!offline) ...[
-                      Text(
-                        device.relativeLastSeen ?? '',
-                        style: const TextStyle(
-                          fontFamily: CauceTheme.displayFont,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: CauceColors.peachOnSurfaceVariant,
-                        ),
-                      ),
-                    ] else ...[
-                      InkWell(
-                        onTap: onAction,
-                        child: const _RoundIcon(icon: Icons.replay),
                       ),
                       const SizedBox(width: 8),
-                      InkWell(
-                        onTap: onAction,
-                        child: const _RoundIcon(icon: Icons.tune),
+                      Expanded(
+                        child: _QuickAction(
+                          icon: Icons.power_settings_new,
+                          label: 'Encender',
+                          onTap: widget.powerBusy
+                              ? null
+                              : () => widget.onPower(RoomPowerAction.on),
+                          busy: widget.powerBusy,
+                          activeColor: CauceColors.success,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _QuickAction(
+                          icon: Icons.power_off,
+                          label: 'Apagar',
+                          onTap: widget.powerBusy
+                              ? null
+                              : () => widget.onPower(RoomPowerAction.off),
+                          busy: widget.powerBusy,
+                          activeColor: CauceColors.error,
+                        ),
                       ),
                     ],
-                  ],
+                  ),
                 ),
+                secondChild: const SizedBox(width: double.infinity),
               ),
             ],
           ),
@@ -921,20 +1103,17 @@ class _DeviceCard extends StatelessWidget {
   /// cuando hay reproduccion (triangulo de play rojo para video,
   /// icono de imagen/enlace para el resto); si no reporta, el tipo
   /// del inventario.
-  Widget _subtitle(bool offline) {
-    final color = offline
-        ? CauceColors.maroon
-        : CauceColors.peachOnSurfaceVariant;
+  Widget _subtitle() {
+    final color = CauceColors.peachOnSurfaceVariant;
     final style = TextStyle(
       fontFamily: CauceTheme.bodyFont,
       fontSize: 12,
       color: color,
-      fontWeight: offline ? FontWeight.w600 : FontWeight.w400,
     );
-    final media = playing;
+    final media = widget.playing;
     if (media == null) {
       return Text(
-        device.subtitle,
+        widget.device.subtitle,
         overflow: TextOverflow.ellipsis,
         style: style,
       );
@@ -959,24 +1138,150 @@ class _DeviceCard extends StatelessWidget {
   }
 }
 
-class _RoundIcon extends StatelessWidget {
-  const _RoundIcon({required this.icon});
+/// Flechita desplegable de las acciones rapidas: chevron bajo el
+/// icono de estado; apunta hacia abajo plegado y gira al expandir.
+class _ExpandCaret extends StatelessWidget {
+  const _ExpandCaret({required this.expanded, required this.onTap});
 
-  final IconData icon;
+  final bool expanded;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: 28,
-      height: 28,
-      decoration: BoxDecoration(
-        color: Colors.white,
-        shape: BoxShape.circle,
-        boxShadow: [
-          BoxShadow(color: Colors.black.withValues(alpha: 0.08), blurRadius: 4),
-        ],
+    return Semantics(
+      button: true,
+      label: 'Acciones rapidas',
+      child: Tooltip(
+        message: 'Acciones rapidas',
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onTap,
+          child: SizedBox(
+            width: 28,
+            height: 20,
+            child: AnimatedRotation(
+              turns: expanded ? 0.5 : 0,
+              duration: const Duration(milliseconds: 200),
+              child: Icon(
+                Icons.expand_more,
+                size: 18,
+                color: CauceColors.peachOnSurfaceVariant,
+              ),
+            ),
+          ),
+        ),
       ),
-      child: Icon(icon, size: 16, color: CauceColors.peachSecondary),
+    );
+  }
+}
+
+/// Mensaje de snackbar para el fallo de un comando de energia
+/// (POST /api/devices/{uid}/power): el 403 del servidor es la red de
+/// seguridad; 409 y 504 describen por que no se ejecuto.
+String _powerErrorMessage(ApiException e) {
+  if (e.statusCode == 409) {
+    return 'Este tipo de dispositivo usa el canal WebSocket y no tiene canal en vivo; conectalo primero.';
+  }
+  if (e.statusCode == 504) {
+    return 'El comando tardo demasiado; revisa que el dispositivo este en la red.';
+  }
+  if (e.isAuthError) {
+    return 'No tienes permiso para controlar este dispositivo.';
+  }
+  return e.message;
+}
+
+/// Icono de estado operativo, con la misma iconografia que las
+/// pastillas metricas del Inicio (check = activo, pausa = en espera,
+/// cancel = desconectado): sin pastilla, la tarjeta gana ancho para
+/// nombre y contenido. La etiqueta queda para lectores de pantalla.
+class _StatusIcon extends StatelessWidget {
+  const _StatusIcon({required this.status});
+
+  final CauceStatus status;
+
+  @override
+  Widget build(BuildContext context) {
+    final (icon, color) = switch (status) {
+      CauceStatus.active => (Icons.check_circle, CauceColors.success),
+      CauceStatus.alert => (Icons.pause_circle_filled, CauceColors.alert),
+      CauceStatus.offline => (Icons.cancel, CauceColors.error),
+      CauceStatus.online => (Icons.check_circle, CauceColors.teal),
+    };
+    return Semantics(
+      label: 'Estado: ${switch (status) {
+        CauceStatus.active => 'Activo',
+        CauceStatus.alert => 'En espera',
+        CauceStatus.offline => 'Desconectado',
+        CauceStatus.online => 'Activo',
+      }}',
+      child: Tooltip(
+        message: switch (status) {
+          CauceStatus.active => 'Activo',
+          CauceStatus.alert => 'En espera',
+          CauceStatus.offline => 'Desconectado',
+          CauceStatus.online => 'Activo',
+        },
+        child: Icon(icon, size: 26, color: color),
+      ),
+    );
+  }
+}
+
+/// Boton compacto de accion rapida: icono arriba y etiqueta abajo,
+/// misma estructura que las metricas del Inicio. [busy] bloquea el
+/// boton y muestra progreso en el icono (comando en vuelo).
+class _QuickAction extends StatelessWidget {
+  const _QuickAction({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.busy = false,
+    this.activeColor,
+  });
+
+  final IconData icon;
+
+  /// Tooltip y etiqueta de accesibilidad (solo icono visible, para
+  /// mantener baja la tarjeta).
+  final String label;
+  final VoidCallback? onTap;
+
+  /// Color de acento para acciones de energia (verde encender, rojo
+  /// apagar); null para el tono neutro del tema.
+  final Color? activeColor;
+  final bool busy;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = activeColor ?? CauceColors.peachSecondary;
+    return Semantics(
+      button: true,
+      label: label,
+      child: Tooltip(
+        message: label,
+        child: Material(
+          color: CauceColors.peachSurfaceContainerLow.withValues(alpha: 0.7),
+          shape: const CircleBorder(),
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: onTap,
+            child: SizedBox(
+              width: 40,
+              height: 40,
+              child: busy
+                  ? const Padding(
+                      padding: EdgeInsets.all(9),
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.4,
+                        color: CauceColors.peachSecondary,
+                      ),
+                    )
+                  : Icon(icon, size: 22, color: accent),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

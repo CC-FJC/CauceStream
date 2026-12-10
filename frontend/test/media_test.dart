@@ -18,6 +18,7 @@ import 'package:cauce_stream/core/network/api_client.dart';
 import 'package:cauce_stream/core/network/api_exception.dart';
 import 'package:cauce_stream/models/media.dart';
 import 'package:cauce_stream/screens/media/media_library_screen.dart';
+import 'package:cauce_stream/screens/media/media_detail_screen.dart';
 import 'package:cauce_stream/services/auth_service.dart';
 import 'package:cauce_stream/services/media_service.dart';
 import 'package:cauce_stream/services/thumbnail_service.dart';
@@ -187,10 +188,10 @@ void main() {
             headers: {'content-type': 'application/json'});
       });
       final service = _service(client, token: 'jwt-de-sesion');
-      final bytes = Uint8List.fromList([9, 9, 9]);
+      final file = await _uploadFile([9, 9, 9], 'FOTO_SALA.png');
 
       final media = await service.uploadFile(
-        bytes: bytes,
+        filePath: file.path,
         filename: 'FOTO_SALA.png',
         mediaType: 'image',
         name: 'Foto de sala',
@@ -221,10 +222,11 @@ void main() {
           413,
           headers: {'content-type': 'application/json'}));
       final service = _service(client);
+      final file = await _uploadFile([1], 'gigante.mp4');
 
       await expectLater(
         service.uploadFile(
-          bytes: Uint8List.fromList([1]),
+          filePath: file.path,
           filename: 'gigante.mp4',
           mediaType: 'video',
         ),
@@ -411,8 +413,8 @@ void main() {
       expect(find.text('Nuevo Medio'), findsNothing);
     });
 
-    testWidgets('las tarjetas ocupan el 50% del ancho (dos por fila), '
-        'con insignia de tipo solo icono y sin peso, fecha ni envio',
+    testWidgets('lista en una sola columna: nombre, tipo y miniatura; '
+        'sin peso, fecha ni envio',
         (tester) async {
       final client = MockClient((request) async {
         if (request.url.path == '/api/media') {
@@ -465,15 +467,16 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
 
-      // Dos tarjetas, cada una con el 50% del ancho de contenido
-      // (800 - 24*2 = 752; (752 - 12) / 2 = 370), en la misma fila.
+      // Una sola columna: cada tarjeta ocupa el ancho completo del
+      // contenido (800 - 24*2 = 752) y la segunda queda DEBAJO de la
+      // primera.
       expect(find.byType(MediaCard), findsNWidgets(2));
       final first = tester.getRect(find.byType(MediaCard).first);
       final second = tester.getRect(find.byType(MediaCard).at(1));
-      expect(first.width, moreOrLessEquals(370, epsilon: 1));
+      expect(first.width, moreOrLessEquals(752, epsilon: 1));
       expect(second.width, moreOrLessEquals(first.width, epsilon: 0.5));
-      expect(second.top, moreOrLessEquals(first.top, epsilon: 1));
-      expect(second.left - first.left, moreOrLessEquals(first.width + 12, epsilon: 1));
+      expect(second.top, greaterThan(first.bottom));
+      expect(second.left, moreOrLessEquals(first.left, epsilon: 0.5));
 
       // Sin peso, fecha ni boton de envio; el tipo va solo con icono.
       expect(find.text('Enviar a dispositivo'), findsNothing);
@@ -604,6 +607,193 @@ void main() {
       expect(downloadedIds, [1, 2]);
     });
   });
+
+  group('Detalle de medio: edicion (PATCH /api/media/{id})', () {
+    testWidgets('admin edita nombre y direccion de un enlace', (tester) async {
+      Map<String, dynamic>? patchBody;
+      var patchCalls = 0;
+      final client = MockClient((request) async {
+        if (request.url.path == '/api/media/2' && request.method == 'PATCH') {
+          patchCalls++;
+          patchBody = jsonDecode(request.body) as Map<String, dynamic>;
+          return http.Response(
+            jsonEncode(mediaJson(
+              id: 2,
+              name: 'Enlace renombrado',
+              mediaType: 'url',
+              mimeType: null,
+              fileSize: null,
+              storageKey: null,
+              externalUrl: 'https://ejemplo.org/v2',
+            )),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        return http.Response('[]', 200,
+            headers: {'content-type': 'application/json'});
+      });
+      final apiClient = ApiClient(
+        baseUrl: 'http://10.15.1.150:8000/api',
+        client: client,
+      );
+      final session = _FakeAdminSession(apiClient: apiClient);
+      final library = _library(client);
+
+      final urlMedia = Media.fromJson(mediaJson(
+        id: 2,
+        name: 'Enlace original',
+        mediaType: 'url',
+        mimeType: null,
+        fileSize: null,
+        storageKey: null,
+        externalUrl: 'https://ejemplo.org/v1',
+      ));
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<SessionController>.value(value: session),
+            ChangeNotifierProvider.value(value: library),
+          ],
+          child: MaterialApp(
+            home: Scaffold(body: MediaDetailScreen(media: urlMedia)),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      // Admin: el boton de editar vive en la tarjeta de metadatos,
+      // mas abajo del primer viewport (pumps fijos: el punto pulsante
+      // del badge LAN impide pumpAndSettle).
+      await tester.ensureVisible(find.byTooltip('Editar nombre y enlace'));
+      await tester.pump();
+      await tester.tap(find.byTooltip('Editar nombre y enlace'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // El dialogo ofrece nombre y direccion (medio tipo url).
+      expect(find.text('Direccion del enlace'), findsOneWidget);
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Nombre'),
+        'Enlace renombrado',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Direccion del enlace'),
+        'https://ejemplo.org/v2',
+      );
+      await tester.tap(find.widgetWithText(FilledButton, 'Guardar'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(patchCalls, 1);
+      expect(patchBody!['name'], 'Enlace renombrado');
+      expect(patchBody!['url'], 'https://ejemplo.org/v2');
+      // El detalle adopta la respuesta sin salir de la pantalla.
+      expect(find.text('Enlace renombrado'), findsOneWidget);
+      expect(find.text('Enlace original'), findsNothing);
+      expect(find.text('https://ejemplo.org/v2'), findsOneWidget);
+    });
+
+    testWidgets('imagen: el dialogo solo edita el nombre', (tester) async {
+      Map<String, dynamic>? patchBody;
+      final client = MockClient((request) async {
+        if (request.url.path == '/api/media/1' && request.method == 'PATCH') {
+          patchBody = jsonDecode(request.body) as Map<String, dynamic>;
+          return http.Response(
+            jsonEncode(mediaJson(id: 1, name: 'Banner nuevo')),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        return http.Response('[]', 200,
+            headers: {'content-type': 'application/json'});
+      });
+      final apiClient = ApiClient(
+        baseUrl: 'http://10.15.1.150:8000/api',
+        client: client,
+      );
+      final session = _FakeAdminSession(apiClient: apiClient);
+      final library = _library(client);
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<SessionController>.value(value: session),
+            ChangeNotifierProvider.value(value: library),
+          ],
+          child: MaterialApp(
+            home: Scaffold(
+              body: MediaDetailScreen(media: Media.fromJson(mediaJson())),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      await tester.ensureVisible(find.byTooltip('Editar nombre y enlace'));
+      await tester.pump();
+      await tester.tap(find.byTooltip('Editar nombre y enlace'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      // Archivo subido: no hay direccion editable.
+      expect(find.text('Direccion del enlace'), findsNothing);
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Nombre'),
+        'Banner nuevo',
+      );
+      await tester.tap(find.widgetWithText(FilledButton, 'Guardar'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(patchBody, isNotNull);
+      expect(patchBody!['name'], 'Banner nuevo');
+      expect(patchBody!.containsKey('url'), isFalse);
+      expect(find.text('Banner nuevo'), findsOneWidget);
+    });
+
+    testWidgets('mediador: sin boton de edicion', (tester) async {
+      final client = MockClient((request) async => http.Response('[]', 200,
+          headers: {'content-type': 'application/json'}));
+      final apiClient = ApiClient(
+        baseUrl: 'http://10.15.1.150:8000/api',
+        client: client,
+      );
+      // Sesion sin usuario cargado: mediador (isAdmin false).
+      final session = SessionController(
+        storage: _FakeStorage(),
+        authService: AuthService(client: apiClient),
+        userService: UserService(client: apiClient),
+        apiClient: apiClient,
+      );
+      final library = _library(client);
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<SessionController>.value(value: session),
+            ChangeNotifierProvider.value(value: library),
+          ],
+          child: MaterialApp(
+            home: Scaffold(
+              body: MediaDetailScreen(
+                media: Media.fromJson(mediaJson(
+                  mediaType: 'url',
+                  mimeType: null,
+                  fileSize: null,
+                  storageKey: null,
+                  externalUrl: 'https://ejemplo.org/x',
+                )),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.byTooltip('Editar nombre y enlace'), findsNothing);
+    });
+  });
 }
 
 MediaService _service(http.Client client, {String? token}) {
@@ -611,7 +801,18 @@ MediaService _service(http.Client client, {String? token}) {
     baseUrl: 'http://10.15.1.150:8000/api',
     client: client,
   )..accessToken = token;
-  return MediaService(client: apiClient);
+  // El cliente dedicado de subida es el mismo mock del test: asi el
+  // multipart del envio sigue siendo interceptable.
+  return MediaService(client: apiClient, uploadClientFactory: () => client);
+}
+
+/// Archivo temporal real: la subida streamea desde disco (path).
+Future<File> _uploadFile(List<int> bytes, String name) async {
+  final dir = await Directory.systemTemp.createTemp('cauce_upload');
+  addTearDown(() => dir.delete(recursive: true));
+  final file = File('${dir.path}${Platform.pathSeparator}$name');
+  await file.writeAsBytes(bytes);
+  return file;
 }
 
 MediaLibraryController _library(http.Client client, {String? token}) {
@@ -629,6 +830,21 @@ MediaLibraryController _library(http.Client client, {String? token}) {
 /// estado entre pruebas.
 Directory _thumbnailDir() =>
     Directory.systemTemp.createTempSync('cauce_thumbs_test');
+
+/// Sesion de administrador para tests de edicion (isAdmin true:
+/// `content.manage` en la configuracion actual del backend).
+class _FakeAdminSession extends SessionController {
+  _FakeAdminSession({required ApiClient apiClient})
+    : super(
+        storage: _FakeStorage(),
+        authService: AuthService(client: apiClient),
+        userService: UserService(client: apiClient),
+        apiClient: apiClient,
+      );
+
+  @override
+  bool get isAdmin => true;
+}
 
 /// PNG real generado con el engine (PictureRecorder): unico metodo
 /// disponible en tests para producir bytes decodificables.

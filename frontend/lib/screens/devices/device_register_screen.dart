@@ -37,8 +37,8 @@ class DeviceRegisterScreen extends StatefulWidget {
     (Icons.tv, 'TV Samsung (Tizen)', 'samsung_tv'),
     (Icons.view_in_ar, 'Visor VR', 'visor_vr'),
     (Icons.tablet, 'Tablet', 'tablet'),
-    (Icons.memory, 'Raspberry Pi', 'raspberry_pi'),
     (Icons.computer, 'PC Windows', 'windows_pc'),
+    (Icons.terminal, 'Linux', 'linux'),
     (Icons.category, 'Otro', 'otro'),
   ];
 

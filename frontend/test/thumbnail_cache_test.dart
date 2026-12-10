@@ -343,11 +343,21 @@ void main() {
           }),
           201,
           headers: {'content-type': 'application/json'}));
-      final service = MediaService(client: _apiClient(client));
+      // El cliente dedicado de subida es el mismo mock.
+      final service = MediaService(
+        client: _apiClient(client),
+        uploadClientFactory: () => client,
+      );
+
+      // Archivo real en disco: la subida streamea desde el path.
+      final dir = await Directory.systemTemp.createTemp('cauce_upload');
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}${Platform.pathSeparator}Foto.png');
+      await file.writeAsBytes(Uint8List(3000));
 
       final progress = <(int, int)>[];
       final media = await service.uploadFile(
-        bytes: Uint8List(3000),
+        filePath: file.path,
         filename: 'Foto.png',
         mediaType: 'image',
         onProgress: (sent, total) => progress.add((sent, total)),
@@ -463,8 +473,9 @@ void main() {
       expect(find.byType(Image), findsNothing); // sin miniatura fingida
       expect(find.text('Clip_Sala.mp4'), findsOneWidget);
       expect(find.text(media.metaLine), findsNothing); // sin peso ni fecha
-      // Limitacion documentada, no un dato inventado.
-      expect(find.text('Miniatura no disponible'), findsOneWidget);
+      // La ausencia de miniatura no tiene aviso propio: el tipo se
+      // comunica con el icono del lienzo.
+      expect(find.byIcon(Icons.movie), findsWidgets);
       expect(anyRequest, isFalse); // nunca baja el video
     });
 

@@ -160,6 +160,7 @@ class Device {
     if (t.contains('tablet')) return Icons.tablet;
     if (t.contains('raspberry')) return Icons.memory;
     if (t.contains('pc') || t.contains('computador')) return Icons.computer;
+    if (t.contains('linux')) return Icons.terminal;
     return Icons.category;
   }
 
@@ -184,6 +185,7 @@ class Device {
       'raspberry': 'Raspberry Pi',
       'windows_pc': 'PC Windows',
       'pc': 'PC Windows',
+      'linux': 'Linux',
       'otro': 'Otro',
     };
     final t = rawType.trim().toLowerCase();

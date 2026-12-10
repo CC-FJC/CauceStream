@@ -96,6 +96,17 @@ Future<void> main() async {
     disconnectAlerts.restartForServerChange();
   };
 
+  // Recarga del perfil al volver la red: si la carga inicial
+  // coincidio con una caida, el rol quedaba desconocido y la UI
+  // ocultaba funciones de administrador para siempre (el sondeo
+  // notifica solo en CAMBIO de estado, asi que esto dispara en la
+  // transicion hacia `active`).
+  connectivity.addListener(() {
+    if (connectivity.status == LanStatus.active) {
+      session.reloadProfileOnReconnect();
+    }
+  });
+
   runApp(
     MultiProvider(
       providers: [

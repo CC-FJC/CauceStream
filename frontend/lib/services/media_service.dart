@@ -6,6 +6,7 @@
 /// - GET    /api/media/{id}/file      (permiso `content.view`; binario)
 /// - POST   /api/media                multipart (permiso `content.manage`)
 /// - POST   /api/media/urls           JSON     (permiso `content.manage`)
+/// - PATCH  /api/media/{id}           JSON     (permiso `content.manage`)
 /// - DELETE /api/media/{id}           204      (permiso `content.manage`)
 library;
 
@@ -18,9 +19,23 @@ import '../core/network/api_client.dart';
 import '../models/media.dart';
 
 class MediaService {
-  MediaService({required ApiClient client}) : _client = client;
+  MediaService({required ApiClient client, http.Client Function()? uploadClientFactory})
+    : _client = client,
+      _uploadClientFactory = uploadClientFactory;
 
   final ApiClient _client;
+
+  /// Creador del cliente http DEDICADO de cada subida (inyectable
+  /// para tests). Por defecto un cliente real por envio: cerrarlo
+  /// aborta solo ese socket, nunca el trafico del resto de la app.
+  final http.Client Function()? _uploadClientFactory;
+
+  /// Cliente de la subida en curso; null cuando no hay envio.
+  http.Client? _uploadClient;
+
+  /// Cancela la subida en curso (si la hay): cierra el cliente
+  /// dedicado, lo que aborta el socket del envio.
+  void cancelUpload() => _uploadClient?.close();
 
   /// Limite de tamano de subida del backend
   /// (`CAUCE_MEDIA_MAX_SIZE_MB`, 200 por defecto). Se valida en la UI
@@ -112,29 +127,49 @@ class MediaService {
     return _client.getBytes('${ApiConfig.mediaPath}/${media.id}/file');
   }
 
-  /// Sube un archivo (image | video) como multipart/form-data.
+  /// Sube un archivo (image | video | pdf) como multipart/form-data,
+  /// con STREAMING desde disco: el archivo NUNCA se carga completo a
+  /// memoria (fromPath lo trocea en la lectura), asi un video de 200
+  /// MB no revienta el heap del movil.
   ///
   /// El `filename` original viaja en la parte `file`; el nombre en
   /// [name] es solo display (opcional, el servidor conserva el
-  /// original si llega vacio). [onProgress] reporta el avance del
-  /// envio por la LAN (bytes enviados, total).
+  /// original si llega vacio). [onProgress] reporta el avance real
+  /// del envio por la LAN (bytes enviados, total): con el troceado
+  /// de fromPath dispara por cada chunk que el socket consume.
   Future<Media> uploadFile({
-    required Uint8List bytes,
+    required String filePath,
     required String filename,
     required String mediaType,
     String? name,
     void Function(int sent, int total)? onProgress,
   }) async {
-    final data = await _client.postMultipart(
-      ApiConfig.mediaPath,
-      fields: {
-        'media_type': mediaType,
-        if (name != null && name.isNotEmpty) 'name': name,
-      },
-      files: [http.MultipartFile.fromBytes('file', bytes, filename: filename)],
-      onProgress: onProgress,
+    final part = await http.MultipartFile.fromPath(
+      'file',
+      filePath,
+      filename: filename,
     );
-    return Media.fromJson(data as Map<String, dynamic>);
+    final dedicated = _uploadClientFactory?.call() ?? http.Client();
+    _uploadClient = dedicated;
+    try {
+      final data = await _client.postMultipart(
+        ApiConfig.mediaPath,
+        fields: {
+          'media_type': mediaType,
+          if (name != null && name.isNotEmpty) 'name': name,
+        },
+        files: [part],
+        timeout: ApiClient.uploadTimeoutFor(part.length),
+        onProgress: onProgress,
+        sendWith: dedicated,
+      );
+      return Media.fromJson(data as Map<String, dynamic>);
+    } finally {
+      // El cliente dedicado muere con su envio: sin sockets ni
+      // conexiones acumuladas (y cancelar antes es idempotente).
+      dedicated.close();
+      if (identical(_uploadClient, dedicated)) _uploadClient = null;
+    }
   }
 
   /// Registra una URL externa (http/https). El backend nunca la
@@ -150,6 +185,21 @@ class MediaService {
         'name': name,
         'url': url,
         if (mimeType != null && mimeType.isNotEmpty) 'mime_type': mimeType,
+      },
+    );
+    return Media.fromJson(data as Map<String, dynamic>);
+  }
+
+  /// Edita los metadatos de un medio: el nombre siempre; la direccion
+  /// solo cuando el medio es de tipo url (los archivos subidos no
+  /// tienen direccion editable; el servidor responde 409). El tipo y
+  /// el binario son inmutables desde aqui.
+  Future<Media> updateMedia(int id, {String? name, String? url}) async {
+    final data = await _client.patch(
+      '${ApiConfig.mediaPath}/$id',
+      body: {
+        if (name != null && name.isNotEmpty) 'name': name,
+        if (url != null && url.isNotEmpty) 'url': url,
       },
     );
     return Media.fromJson(data as Map<String, dynamic>);

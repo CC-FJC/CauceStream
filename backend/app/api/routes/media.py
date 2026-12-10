@@ -25,7 +25,7 @@ from app.core.authorization import ensure_permission
 from app.core.device_auth import verify_device_key
 from app.core.exceptions import NotAuthenticatedError
 from app.models.user import User
-from app.schemas.media import MediaRead, MediaUrlCreate, UploadMediaType
+from app.schemas.media import MediaRead, MediaUpdate, MediaUrlCreate, UploadMediaType
 from app.services.media_service import MAX_LIST_LIMIT, MediaService
 
 router = APIRouter(prefix="/media", tags=["media"])
@@ -93,6 +93,23 @@ async def get_media(
     service: MediaService = Depends(get_media_service),
 ):
     return await service.get_media(media_id)
+
+
+@router.patch(
+    "/{media_id}",
+    response_model=MediaRead,
+    summary="Edit a medium (name; address for url media)",
+)
+async def update_media(
+    media_id: int,
+    payload: MediaUpdate,
+    actor: User = Depends(require_permission("content.manage")),
+    service: MediaService = Depends(get_media_service),
+):
+    """Partial metadata update: the display name of any medium and, for
+    url media, its external address. `media_type` and stored binaries
+    are immutable here (replacing a file is a different operation)."""
+    return await service.update_media(media_id, payload)
 
 
 @router.get(

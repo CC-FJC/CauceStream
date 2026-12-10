@@ -143,6 +143,9 @@ class SessionController extends ChangeNotifier {
       _payload = payload;
       _email = email;
       _user = null;
+      // Sesion nueva: el perfil vuelve a ser cargable aunque la
+      // anterior lo tuviera denegado por permisos.
+      _profileDenied = false;
       _apiClient.accessToken = result.accessToken;
       _status = SessionStatus.authenticated;
       notifyListeners();
@@ -207,15 +210,33 @@ class SessionController extends ChangeNotifier {
     try {
       final user = await _userService.getUser(currentPayload.subject);
       _user = user;
+      // Permiso concedido o carga feliz: el perfil vuelve a ser
+      // cargable en esta sesion (p. ej. tras reconectar).
+      _profileDenied = false;
       notifyListeners();
       return ProfileLoadResult.full;
     } on ApiException catch (e) {
       if (e.isAuthError) {
         // Sin `users.view`: perfil restringido de solo lectura.
+        // Denegado por permisos: reintentarlo en esta sesion no
+        // cambiaria el resultado.
+        _profileDenied = true;
         return ProfileLoadResult.restricted;
       }
       return ProfileLoadResult.networkError;
     }
+  }
+
+  /// Reintenta la carga del perfil al volver la red: el permiso de
+  /// UI (`isAdmin`, pestanas y acciones de administracion) depende
+  /// de `_user`, que solo se conoce cargandolo. Si la carga inicial
+  /// coincidio con una caida, el rol quedaba desconocido hasta
+  /// reintentar; el sondeo LAN llama aqui cuando el enlace vuelve a
+  /// `active`. No reintentar un 403: es definitivo en la sesion.
+  void reloadProfileOnReconnect() {
+    if (hasUser || _profileDenied) return;
+    if (_status != SessionStatus.authenticated) return;
+    unawaited(loadProfile());
   }
 
   /// Actualiza los datos editables del usuario autenticado.
@@ -275,6 +296,7 @@ class SessionController extends ChangeNotifier {
     _token = null;
     _payload = null;
     _user = null;
+    _profileDenied = false;
     _apiClient.accessToken = null;
     _status = SessionStatus.unauthenticated;
     notifyListeners();
