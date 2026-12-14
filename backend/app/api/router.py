@@ -11,6 +11,7 @@ from app.api.routes import (
     media,
     roles,
     room,
+    schedule,
     users,
 )
 
@@ -23,4 +24,5 @@ api_router.include_router(devices.router)
 api_router.include_router(media.router)
 api_router.include_router(assignments.router)
 api_router.include_router(room.router)
+api_router.include_router(schedule.router)
 api_router.include_router(activity.router)

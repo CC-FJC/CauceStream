@@ -15,6 +15,7 @@ import 'package:provider/provider.dart';
 import 'package:cauce_stream/controllers/devices_controller.dart';
 import 'package:cauce_stream/controllers/media_library_controller.dart';
 import 'package:cauce_stream/controllers/room_controller.dart';
+import 'package:cauce_stream/controllers/schedule_controller.dart';
 import 'package:cauce_stream/core/network/api_client.dart';
 import 'package:cauce_stream/core/network/api_exception.dart';
 import 'package:cauce_stream/models/room_power.dart';
@@ -519,6 +520,9 @@ void main() {
             headers: {'content-type': 'application/json'},
           );
         }
+        if (request.url.path == '/api/room/schedule') {
+          return http.Response('null', 200);
+        }
         return http.Response(
           '[]',
           200,
@@ -621,6 +625,9 @@ void main() {
             200,
             headers: {'content-type': 'application/json'},
           );
+        }
+        if (request.url.path == '/api/room/schedule') {
+          return http.Response('null', 200);
         }
         return http.Response(
           '[]',
@@ -743,7 +750,10 @@ Future<_DevicesHarness> _pumpDevicesScreen(
       cacheDirectory: _tempDir(),
     ),
   );
-  final room = RoomController(service: RoomService(client: apiClient));
+  final roomService = RoomService(client: apiClient);
+  final room = RoomController(service: roomService);
+  // La programacion de sala vive en el mismo desplegable maestro.
+  final schedule = ScheduleController(service: roomService);
 
   await tester.pumpWidget(
     MultiProvider(
@@ -755,6 +765,7 @@ Future<_DevicesHarness> _pumpDevicesScreen(
         ChangeNotifierProvider.value(value: devices),
         ChangeNotifierProvider.value(value: mediaLibrary),
         ChangeNotifierProvider.value(value: room),
+        ChangeNotifierProvider.value(value: schedule),
       ],
       child: const MaterialApp(home: Scaffold(body: DevicesScreen())),
     ),

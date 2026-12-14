@@ -308,6 +308,20 @@ Ejemplos:
 
 Las tareas programadas deben ejecutarse desde el servidor local y no depender obligatoriamente de Internet.
 
+### Programación de encendido/apagado de sala (implementada)
+
+La primera pieza de esta sección ya existe: una programación **única
+de sala** (`GET/PUT/PATCH /api/room/schedule`, permisos
+`schedules.view`/`schedules.manage`) define hora local de encendido y
+apagado (HH:MM en `CAUCE_TIMEZONE`) y días de semana. Un loop asyncio
+del propio backend la dispara ejecutando el mismo abanico del Control
+Maestro **sin PIN** (no hay operador delante; la autorización fue la
+escritura). Decisiones acordadas: las ocurrencias perdidas durante
+una caída/reinicio se **saltan** (nunca catch-up), y cada corrida
+queda en el historial persistente `schedule_runs` (auditoría de lo
+que corre desatendido). Detalle completo en
+`backend/docs/schedules.md`.
+
 ## 14. Estado en tiempo real
 
 Uno de los objetivos principales de Cauce es proporcionar una visión centralizada del estado de la sala.

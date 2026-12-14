@@ -98,6 +98,19 @@ class Settings(BaseSettings):
     CAUCE_ROOM_MASTER_TIMEOUT_S: float = 150.0
     CAUCE_ROOM_MASTER_CONCURRENCY: int = 4
 
+    # Room power schedule (PUT /api/room/schedule; the runner lives in
+    # app/services/schedule_runner.py). IANA timezone of the room:
+    # on/off times are interpreted on it (tzdata provides the database
+    # offline; America/Bogota has no DST). Missed occurrences while the
+    # backend was down are skipped, never caught up.
+    CAUCE_TIMEZONE: str = "America/Bogota"
+    # How often the background runner checks for due instants.
+    CAUCE_SCHEDULE_TICK_S: float = 30.0
+    # When a due instant finds a master job running (manual order),
+    # the runner retries on the next ticks for this long before
+    # recording a skipped_busy run.
+    CAUCE_SCHEDULE_BUSY_RETRY_S: float = 600.0
+
     # Per-device power control executed BY THE SERVER against the IP the
     # device itself reports in its heartbeat (see app/power/). The backend
     # runs natively on the Windows server, so it shells out to adb.

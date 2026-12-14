@@ -11,6 +11,7 @@ from app.models.device_event import DeviceEvent
 from app.models.media import Media
 from app.models.permission import Permission
 from app.models.role import Role, RolePermission
+from app.models.schedule import RoomSchedule, ScheduleRun
 from app.models.user import User
 
 __all__ = [
@@ -23,5 +24,7 @@ __all__ = [
     "Permission",
     "Role",
     "RolePermission",
+    "RoomSchedule",
+    "ScheduleRun",
     "User",
 ]

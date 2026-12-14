@@ -19,6 +19,7 @@ from app.services.device_service import DeviceService
 from app.services.media_service import MediaService
 from app.services.role_service import RoleService
 from app.services.room_master_service import get_room_master_service
+from app.services.schedule_service import ScheduleService
 from app.services.user_service import UserService
 
 
@@ -56,6 +57,10 @@ def get_assignment_service(
     session: AsyncSession = Depends(get_session),
 ) -> AssignmentService:
     return AssignmentService(session)
+
+
+def get_schedule_service(session: AsyncSession = Depends(get_session)) -> ScheduleService:
+    return ScheduleService(session)
 
 
 def get_activity_service(session: AsyncSession = Depends(get_session)) -> ActivityService:

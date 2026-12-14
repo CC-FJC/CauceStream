@@ -13,11 +13,16 @@
 ///   -> 200 {"state": "none"|"running"|"completed", "results": [...],
 ///   "succeeded", "failed", ...}: progreso del job en memoria del
 ///   servidor (nada se persiste en la BD).
+/// - GET /api/room/schedule -> 200 con la programacion unica de sala
+///   (o body `null` si no se ha configurado; permiso
+///   `schedules.view`); PUT /api/room/schedule la crea o reemplaza
+///   (permiso `schedules.manage`). Ver backend/docs/schedules.md.
 library;
 
 import '../core/config/api_config.dart';
 import '../core/network/api_client.dart';
 import '../models/room_power.dart';
+import '../models/room_schedule.dart';
 
 class RoomService {
   RoomService({required ApiClient client}) : _client = client;
@@ -46,5 +51,30 @@ class RoomService {
   Future<RoomPowerStatus> getStatus() async {
     final data = await _client.get('${ApiConfig.roomPowerPath}/power');
     return RoomPowerStatus.fromJson(data as Map<String, dynamic>);
+  }
+
+  /// Programacion vigente de la sala; null (200 con body `null`)
+  /// cuando todavia no se ha configurado ninguna.
+  ///
+  /// Requiere `schedules.view`; los `next_*_at` llegan en UTC y los
+  /// muestreos de hora de pared (`on_time`/`off_time`) son hora local
+  /// de la sala (CAUCE_TIMEZONE del servidor).
+  Future<RoomSchedule?> getSchedule() async {
+    final data = await _client.get(ApiConfig.roomSchedulePath);
+    if (data == null) return null;
+    return RoomSchedule.fromJson(data as Map<String, dynamic>);
+  }
+
+  /// Crea o reemplaza la programacion unica de la sala (PUT).
+  ///
+  /// Requiere `schedules.manage`. 400 si on_time y off_time
+  /// coinciden; la respuesta es la programacion guardada con sus
+  /// proximas ejecuciones ya recalculadas desde ahora.
+  Future<RoomSchedule> putSchedule(RoomScheduleInput input) async {
+    final data = await _client.put(
+      ApiConfig.roomSchedulePath,
+      body: input.toWire(),
+    );
+    return RoomSchedule.fromJson(data as Map<String, dynamic>);
   }
 }

@@ -43,26 +43,3 @@ contratos de API y estructura:
 | `backend/`  | Servidor FastAPI + PostgreSQL (API REST, WebSocket, heartbeats, medios)  | [backend/README.md](backend/README.md) |
 | `frontend/`| App de administración Flutter (móvil/desktop: dispositivos, medios, usuarios, actividad) | [frontend/README.md](frontend/README.md) |
 | `client/`   | Cliente reproductor Flutter para los dispositivos de la sala (Android TV, Windows, Linux): reproduce lo asignado o muestra el salvapantallas | [client/README.md](client/README.md) |
-
-Además de los READMEs por carpeta:
-
-- [`contexto.md`](contexto.md) — contexto y decisiones de diseño del
-  sistema (propósito, arquitectura, principios, reglas para nuevas
-  funcionalidades). Es la referencia conceptual del proyecto.
-- [`AGENTS.md`](AGENTS.md) — instrucciones de trabajo para el agente
-  de código (flujo PC/servidor, preferencias de release).
-- `backend/docs/` — documentación específica de módulos del backend
-  (p. ej. control de energía de dispositivos, control maestro de sala).
-
-## Modelo de trabajo
-
-- La edición del código se hace en una **carpeta sincronizada**
-  (Syncthing); la ejecución del **backend** (Docker, pip, pytest,
-  uvicorn, alembic) se hace en el **servidor Windows** de la sala por
-  SSH, no en la máquina de edición.
-- El **frontend** se edita sincronizado y se ejecuta en el PC de
-  desarrollo; el **cliente** se despliega en los dispositivos de la
-  sala.
-- Los releases se copian sin comprimir en `dist/`:
-  `dist/frontend/` para la app de administración y
-  `dist/client/<plataforma>/` para el reproductor.

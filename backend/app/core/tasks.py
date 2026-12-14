@@ -16,11 +16,23 @@ from app.core.database import AsyncSessionLocal
 from app.power import is_samsung_type
 from app.power.samsung import read_power_state
 from app.services.device_service import DeviceService
+from app.services.schedule_runner import ScheduleRunner
 
 logger = logging.getLogger(__name__)
 
 # Async replacement used by the hermetic poller tests: ip -> state.
 StateProbe = Callable[[str], Awaitable[str | None]]
+
+
+async def room_schedule_loop() -> None:
+    """Fire the room power schedule when its instants come due.
+
+    Plain asyncio like the other loops: no external brokers. The
+    runner ticks immediately (so anything already due after a restart
+    is classified as missed and skipped) and then every
+    CAUCE_SCHEDULE_TICK_S seconds.
+    """
+    await ScheduleRunner().run_forever()
 
 
 async def sweep_offline_devices_once() -> int:

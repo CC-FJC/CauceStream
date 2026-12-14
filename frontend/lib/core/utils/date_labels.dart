@@ -32,3 +32,24 @@ String localDateTime(DateTime date) {
   String two(int n) => n.toString().padLeft(2, '0');
   return '${shortLocalDate(date)}, ${two(local.hour)}:${two(local.minute)}';
 }
+
+const _weekdays = [
+  'lun.',
+  'mar.',
+  'miérc.',
+  'jue.',
+  'vie.',
+  'sáb.',
+  'dom.',
+];
+
+/// Instante local corto con dia de semana: `vie. 11 dic., 08:00`.
+///
+/// Para proximas ejecuciones (encendido/apagado programado), donde el
+/// ano sobra y el dia de la semana aclara mas que la fecha completa.
+String shortLocalInstant(DateTime date) {
+  final local = date.toLocal();
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${_weekdays[local.weekday - 1]} ${local.day} '
+      '${_months[local.month - 1]}, ${two(local.hour)}:${two(local.minute)}';
+}

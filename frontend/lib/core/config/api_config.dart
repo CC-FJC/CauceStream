@@ -116,4 +116,10 @@ class ApiConfig {
   /// (/room/power). Ver backend/docs/room_power_temporal.md: se
   /// reemplazara por el control maestro individualizado.
   static const String roomPowerPath = '/room';
+
+  /// Programacion de encendido/apagado de la sala (/room/schedule):
+  /// la fila unica de horario y dias que el servidor dispara solo
+  /// (permisos schedules.view / schedules.manage). Ver
+  /// backend/docs/schedules.md.
+  static const String roomSchedulePath = '/room/schedule';
 }

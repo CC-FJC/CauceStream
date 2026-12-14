@@ -10,7 +10,10 @@
 /// por el sondeo del heartbeat. El Control Maestro usa el endpoint
 /// maestro POST/GET /api/room/power (ver backend/docs/room_master.md):
 /// enciende/apaga todos los dispositivos del inventario verificando
-/// el PIN del operador.
+/// el PIN del operador. Desplegado, el mismo card muestra la
+/// programacion de encendido/apagado de la sala (GET/PUT
+/// /api/room/schedule via [ScheduleController]; ver
+/// backend/docs/schedules.md) con su boton de edicion.
 library;
 
 import 'dart:async';
@@ -22,13 +25,16 @@ import '../../app.dart';
 import '../../controllers/devices_controller.dart';
 import '../../controllers/media_library_controller.dart';
 import '../../controllers/room_controller.dart';
+import '../../controllers/schedule_controller.dart';
 import '../../core/capabilities.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/theme/cauce_colors.dart';
 import '../../core/theme/cauce_theme.dart';
+import '../../core/utils/date_labels.dart';
 import '../../models/device.dart';
 import '../../models/media.dart';
 import '../../models/room_power.dart';
+import '../../models/room_schedule.dart';
 import '../../widgets/cauce_filter_bar.dart';
 import '../../widgets/cauce_headers.dart';
 import '../../widgets/identity_widgets.dart';
@@ -344,9 +350,15 @@ class _DevicesScreenState extends State<DevicesScreen> {
                                                       !_masterExpanded,
                                                 );
                                                 // Al desplegar se trae el
-                                                // estado de las tareas (GET).
+                                                // estado de las tareas (GET)
+                                                // y la programacion de sala.
                                                 if (_masterExpanded) {
                                                   room.refreshStatus();
+                                                  context
+                                                      .read<
+                                                        ScheduleController
+                                                      >()
+                                                      .refresh();
                                                 }
                                               },
                                               onPower: _confirmRoomPower,
@@ -813,6 +825,8 @@ class _MasterControlCard extends StatelessWidget {
                     busy: sending,
                     onTap: () => onPower(RoomPowerAction.off),
                   ),
+                  const SizedBox(height: 12),
+                  const _ScheduleSection(),
                 ],
               ),
             ),
@@ -926,6 +940,573 @@ class _MasterAction extends StatelessWidget {
                     : Icon(icon, size: 26, color: Colors.white),
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Visualizador de la programacion de encendido/apagado de la sala,
+/// dentro del desplegable del Control Maestro.
+///
+/// Muestra los horarios (hora local de la sala), los dias activos y
+/// las proximas ejecuciones que calculo el servidor; el boton de
+/// edicion (solo con `schedules.manage`, ver [canManageSchedules])
+/// abre la hoja [_ScheduleEditSheet], que crea o reemplaza la
+/// programacion con un PUT. Sin historial por ahora (solo la
+/// configuracion vigente).
+class _ScheduleSection extends StatelessWidget {
+  const _ScheduleSection();
+
+  @override
+  Widget build(BuildContext context) {
+    final canManage = canManageSchedules(context);
+    return Consumer<ScheduleController>(
+      builder: (context, controller, _) {
+        final schedule = controller.schedule;
+        return Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.10),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(
+                    Icons.schedule,
+                    size: 18,
+                    color: CauceColors.yellow,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Programación de sala',
+                      style: const TextStyle(
+                        fontFamily: CauceTheme.displayFont,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                  if (schedule != null && !schedule.enabled) _pauseChip(),
+                ],
+              ),
+              const SizedBox(height: 4),
+              switch (controller.status) {
+                // Colapsado el card vive oculto en el arbol: nada de
+                // spinners animandose en vacio; el contenido llega al
+                // desplegar (refresh) o tras guardar.
+                ScheduleStatus.idle => const SizedBox.shrink(),
+                ScheduleStatus.loading => const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 14),
+                  child: Center(
+                    child: SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.5,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+                ScheduleStatus.error => Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Text(
+                    controller.error ?? 'No se pudo cargar la programación.',
+                    style: TextStyle(
+                      fontFamily: CauceTheme.bodyFont,
+                      fontSize: 12,
+                      height: 1.4,
+                      color: CauceColors.cream.withValues(alpha: 0.85),
+                    ),
+                  ),
+                ),
+                ScheduleStatus.notConfigured => _notConfiguredBody(
+                  canManage,
+                ),
+                ScheduleStatus.loaded => _scheduleBody(schedule!, canManage),
+              },
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _pauseChip() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: CauceColors.yellow.withValues(alpha: 0.2),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: const Text(
+        'En pausa',
+        style: TextStyle(
+          fontFamily: CauceTheme.bodyFont,
+          fontSize: 10,
+          fontWeight: FontWeight.w700,
+          color: CauceColors.yellow,
+        ),
+      ),
+    );
+  }
+
+  Widget _notConfiguredBody(bool canManage) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Sin horario programado. La sala se enciende y apaga por '
+          'orden maestra.',
+          style: TextStyle(
+            fontFamily: CauceTheme.bodyFont,
+            fontSize: 12,
+            height: 1.4,
+            color: CauceColors.cream.withValues(alpha: 0.85),
+          ),
+        ),
+        if (canManage) ...[
+          const SizedBox(height: 6),
+          _editButton(null),
+        ],
+      ],
+    );
+  }
+
+  Widget _scheduleBody(RoomSchedule schedule, bool canManage) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _ScheduleRow(
+          icon: Icons.power_settings_new,
+          label: 'Encender',
+          value: schedule.onTime,
+        ),
+        _ScheduleRow(
+          icon: Icons.power_off,
+          label: 'Apagar',
+          value: schedule.offTime,
+        ),
+        _ScheduleRow(
+          icon: Icons.event_repeat,
+          label: 'Días',
+          value: schedule.daysLabel,
+        ),
+        if (schedule.enabled) ...[
+          if (schedule.nextOnAt != null)
+            _ScheduleRow(
+              icon: Icons.outlined_flag,
+              label: 'Próx. encendido',
+              value: shortLocalInstant(schedule.nextOnAt!),
+            ),
+          if (schedule.nextOffAt != null)
+            _ScheduleRow(
+              icon: Icons.bedtime,
+              label: 'Próx. apagado',
+              value: shortLocalInstant(schedule.nextOffAt!),
+            ),
+        ] else
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Text(
+              'En pausa: el servidor no ejecuta este horario.',
+              style: TextStyle(
+                fontFamily: CauceTheme.bodyFont,
+                fontSize: 12,
+                height: 1.4,
+                color: CauceColors.yellow.withValues(alpha: 0.9),
+              ),
+            ),
+          ),
+        if (canManage) ...[
+          const SizedBox(height: 6),
+          _editButton(schedule),
+        ],
+      ],
+    );
+  }
+
+  Widget _editButton(RoomSchedule? schedule) {
+    return Builder(
+      builder: (context) {
+        return SizedBox(
+          width: double.infinity,
+          child: TextButton.icon(
+            onPressed: () => _editRoomSchedule(context, current: schedule),
+            icon: const Icon(Icons.edit, size: 16, color: CauceColors.yellow),
+            label: Text(
+              schedule == null
+                  ? 'Programar encendido y apagado'
+                  : 'Editar programación',
+            ),
+            style: TextButton.styleFrom(
+              foregroundColor: CauceColors.yellow,
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              shape: const StadiumBorder(),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Fila compacta del visualizador: etiqueta a la izquierda, valor a
+/// la derecha (horarios en hora local de la sala, proximas
+/// ejecuciones convertidas a la hora del dispositivo).
+class _ScheduleRow extends StatelessWidget {
+  const _ScheduleRow({
+    required this.icon,
+    required this.label,
+    required this.value,
+  });
+
+  final IconData icon;
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        children: [
+          Icon(icon, size: 15, color: CauceColors.cream.withValues(alpha: 0.75)),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              label,
+              style: TextStyle(
+                fontFamily: CauceTheme.bodyFont,
+                fontSize: 12,
+                color: CauceColors.cream.withValues(alpha: 0.85),
+              ),
+            ),
+          ),
+          Text(
+            value,
+            style: const TextStyle(
+              fontFamily: CauceTheme.displayFont,
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: Colors.white,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+Future<void> _editRoomSchedule(
+  BuildContext context, {
+  RoomSchedule? current,
+}) {
+  return showModalBottomSheet<void>(
+    context: context,
+    // Con el teclado abierto la hoja sube sobre el (viewInsets).
+    isScrollControlled: true,
+    backgroundColor: CauceColors.cream,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+    ),
+    builder: (_) => _ScheduleEditSheet(current: current),
+  );
+}
+
+/// Hoja de edicion de la programacion de sala: horas de encendido y
+/// apagado, dias activos y el interruptor de activa/pausa.
+///
+/// Crea (PUT con la fila inexistente) o reemplaza la programacion
+/// unica; el servidor recalcula las proximas ejecuciones desde ahora.
+/// Las validaciones locales (formato HH:MM, horas distintas, un dia
+/// minimo) evitan un viaje inutil; los fallos del servidor (400/403/
+/// red) quedan dentro de la hoja para corregir sin cerrar.
+class _ScheduleEditSheet extends StatefulWidget {
+  const _ScheduleEditSheet({this.current});
+
+  /// Programacion vigente con la que prellenar; null cuando la sala
+  /// aun no tiene horario (alta desde cero).
+  final RoomSchedule? current;
+
+  @override
+  State<_ScheduleEditSheet> createState() => _ScheduleEditSheetState();
+}
+
+class _ScheduleEditSheetState extends State<_ScheduleEditSheet> {
+  late final TextEditingController _onTime;
+  late final TextEditingController _offTime;
+
+  // Por defecto lunes a viernes (el horario tipico de la sala);
+  // al editar, los dias y el interruptor vigentes.
+  late final Set<int> _weekdays;
+  late bool _enabled;
+
+  bool _sending = false;
+  String? _error;
+
+  static final _hhmm = RegExp(r'^([01]\d|2[0-3]):[0-5]\d$');
+
+  @override
+  void initState() {
+    super.initState();
+    final current = widget.current;
+    _onTime = TextEditingController(text: current?.onTime ?? '');
+    _offTime = TextEditingController(text: current?.offTime ?? '');
+    _weekdays = current == null ? {0, 1, 2, 3, 4} : {...current.weekdays};
+    _enabled = current?.enabled ?? true;
+  }
+
+  @override
+  void dispose() {
+    _onTime.dispose();
+    _offTime.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_sending) return;
+    final onTime = _onTime.text.trim();
+    final offTime = _offTime.text.trim();
+    if (!_hhmm.hasMatch(onTime) || !_hhmm.hasMatch(offTime)) {
+      setState(() => _error = 'Escribe las horas en formato HH:MM, p. ej. 08:00.');
+      return;
+    }
+    if (onTime == offTime) {
+      setState(
+        () => _error = 'El encendido y el apagado no pueden ser a la misma hora.',
+      );
+      return;
+    }
+    if (_weekdays.isEmpty) {
+      setState(() => _error = 'Selecciona al menos un día.');
+      return;
+    }
+    setState(() {
+      _sending = true;
+      _error = null;
+    });
+    final controller = context.read<ScheduleController>();
+    final ok = await controller.save(
+      RoomScheduleInput(
+        onTime: onTime,
+        offTime: offTime,
+        weekdays: _weekdays.toList()..sort(),
+        enabled: _enabled,
+      ),
+    );
+    if (!mounted) return;
+    if (ok) {
+      Navigator.of(context).pop();
+      return;
+    }
+    setState(() {
+      _sending = false;
+      _error = controller.error;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.of(context).viewInsets.bottom,
+      ),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(24, 16, 24, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: const BoxDecoration(
+                color: CauceColors.peachSurfaceContainer,
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(
+                Icons.schedule,
+                size: 24,
+                color: CauceColors.peachPrimary,
+              ),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'PROGRAMACIÓN DE SALA',
+              style: TextStyle(
+                fontFamily: CauceTheme.displayFont,
+                fontSize: 20,
+                fontWeight: FontWeight.w700,
+                color: CauceColors.maroon,
+              ),
+            ),
+            const SizedBox(height: 4),
+            const Text(
+              'La sala se enciende y se apaga sola en estos horarios '
+              '(hora local de la sala).',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontFamily: CauceTheme.bodyFont,
+                fontSize: 13,
+                height: 1.4,
+                color: CauceColors.peachOnSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _onTime,
+              enabled: !_sending,
+              keyboardType: TextInputType.datetime,
+              decoration: const InputDecoration(
+                labelText: 'Encender a las (HH:MM)',
+                hintText: '08:00',
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _offTime,
+              enabled: !_sending,
+              keyboardType: TextInputType.datetime,
+              decoration: const InputDecoration(
+                labelText: 'Apagar a las (HH:MM)',
+                hintText: '17:00',
+              ),
+            ),
+            const SizedBox(height: 12),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                'Días',
+                style: TextStyle(
+                  fontFamily: CauceTheme.displayFont,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: CauceColors.peachOnSurface,
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (var day = 0; day < 7; day++)
+                  _DayChip(
+                    letter: RoomSchedule.dayLetters[day],
+                    selected: _weekdays.contains(day),
+                    onTap: _sending
+                        ? null
+                        : () => setState(() {
+                            if (!_weekdays.add(day)) {
+                              _weekdays.remove(day);
+                            }
+                          }),
+                  ),
+              ],
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              value: _enabled,
+              onChanged: _sending
+                  ? null
+                  : (value) => setState(() => _enabled = value),
+              activeThumbColor: CauceColors.teal,
+              title: const Text(
+                'Programación activa',
+                style: TextStyle(
+                  fontFamily: CauceTheme.bodyFont,
+                  fontSize: 14,
+                  color: CauceColors.peachOnSurface,
+                ),
+              ),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 4),
+              Text(
+                _error!,
+                style: const TextStyle(color: CauceColors.error, fontSize: 12),
+              ),
+            ],
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                onPressed: _sending ? null : _save,
+                style: FilledButton.styleFrom(
+                  backgroundColor: CauceColors.darkTeal,
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  shape: const StadiumBorder(),
+                ),
+                child: _sending
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.5,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Text('Guardar programación'),
+              ),
+            ),
+            const SizedBox(height: 4),
+            TextButton(
+              onPressed: _sending ? null : () => Navigator.of(context).pop(),
+              child: const Text('Cancelar'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Pastilla de dia de la semana (L M X J V S D) de la hoja de
+/// edicion: seleccionada en teal, inactiva con contorno.
+class _DayChip extends StatelessWidget {
+  const _DayChip({
+    required this.letter,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String letter;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(999),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        decoration: BoxDecoration(
+          color: selected ? CauceColors.darkTeal : Colors.transparent,
+          border: Border.all(
+            color: selected
+                ? CauceColors.darkTeal
+                : CauceColors.peachOnSurfaceVariant.withValues(alpha: 0.5),
+          ),
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Text(
+          letter,
+          style: TextStyle(
+            fontFamily: CauceTheme.displayFont,
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+            color: selected
+                ? Colors.white
+                : CauceColors.peachOnSurfaceVariant,
           ),
         ),
       ),

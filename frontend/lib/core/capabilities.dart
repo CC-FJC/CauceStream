@@ -34,6 +34,14 @@ bool canControlDevices(BuildContext context) =>
 bool canManageDevices(BuildContext context) =>
     context.select((SessionController s) => s.isAdmin);
 
+/// `schedules.manage` (crear y editar la programacion de
+/// encendido/apagado de la sala): en la configuracion actual del
+/// backend solo el rol ADMINISTRADOR lo posee. El backend sigue
+/// siendo la autoridad: esta funcion solo oculta el boton de
+/// edicion; un 403 del servidor se maneja como red de seguridad.
+bool canManageSchedules(BuildContext context) =>
+    context.select((SessionController s) => s.isAdmin);
+
 /// `users.view` y permisos de gestion de personal (consultar,
 /// crear, editar y activar/desactivar usuarios): en la
 /// configuracion actual del backend solo el rol ADMINISTRADOR los

@@ -8,6 +8,7 @@ import 'controllers/devices_controller.dart';
 import 'controllers/disconnect_alerts_controller.dart';
 import 'controllers/media_library_controller.dart';
 import 'controllers/room_controller.dart';
+import 'controllers/schedule_controller.dart';
 import 'controllers/users_controller.dart';
 import 'core/config/api_config.dart';
 import 'core/disconnect/disconnect_notifier.dart';
@@ -58,7 +59,12 @@ Future<void> main() async {
 
   // Encendido/apagado maestro de la sala: endpoint TEMPORAL
   // (backend/docs/room_power_temporal.md), aislado de DeviceService.
-  final room = RoomController(service: RoomService(client: apiClient));
+  final roomService = RoomService(client: apiClient);
+  final room = RoomController(service: roomService);
+
+  // Programacion de encendido/apagado de la sala (horario y dias):
+  // comparte el dominio /room con el control maestro.
+  final schedule = ScheduleController(service: roomService);
 
   // Administracion de personal (pestana Usuarios): usuarios y roles.
   final users = UsersController(
@@ -116,6 +122,7 @@ Future<void> main() async {
         ChangeNotifierProvider.value(value: connectivity),
         ChangeNotifierProvider.value(value: disconnectAlerts),
         ChangeNotifierProvider.value(value: room),
+        ChangeNotifierProvider.value(value: schedule),
         ChangeNotifierProvider.value(value: users),
         ChangeNotifierProvider.value(value: activity),
         ChangeNotifierProvider.value(value: servers),

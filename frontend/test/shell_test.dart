@@ -14,6 +14,7 @@ import 'package:cauce_stream/controllers/activity_controller.dart';
 import 'package:cauce_stream/controllers/devices_controller.dart';
 import 'package:cauce_stream/controllers/disconnect_alerts_controller.dart';
 import 'package:cauce_stream/controllers/media_library_controller.dart';
+import 'package:cauce_stream/controllers/schedule_controller.dart';
 import 'package:cauce_stream/controllers/users_controller.dart';
 import 'package:cauce_stream/core/app_info.dart';
 import 'package:cauce_stream/core/disconnect/disconnect_notifier.dart';
@@ -172,7 +173,11 @@ void main() {
       service: UserService(client: apiClient),
       roleService: RoleService(client: apiClient),
     );
-    final room = RoomController(service: RoomService(client: apiClient));
+    final roomService = RoomService(client: apiClient);
+    final room = RoomController(service: roomService);
+    // La programacion de sala vive en el desplegable maestro del
+    // admin (monta aunque no se despliegue).
+    final schedule = ScheduleController(service: roomService);
     final session = _FakeAdminSession(
       storage: _FakeStorage(),
       authService: AuthService(client: apiClient),
@@ -192,6 +197,7 @@ void main() {
           // El modo admin monta la UI de control de sala, que consume
           // este controlador (oculto para el mediador).
           ChangeNotifierProvider.value(value: room),
+          ChangeNotifierProvider.value(value: schedule),
           ChangeNotifierProvider.value(value: activity),
           // Alertas de desconexion: inerte en el host de tests (sin
           // motor de notificaciones); el shell solo sincroniza su

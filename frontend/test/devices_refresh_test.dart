@@ -16,6 +16,7 @@ import 'package:provider/provider.dart';
 import 'package:cauce_stream/controllers/devices_controller.dart';
 import 'package:cauce_stream/controllers/media_library_controller.dart';
 import 'package:cauce_stream/controllers/room_controller.dart';
+import 'package:cauce_stream/controllers/schedule_controller.dart';
 import 'package:cauce_stream/core/network/api_client.dart';
 import 'package:cauce_stream/screens/devices/devices_screen.dart';
 import 'package:cauce_stream/services/assignment_service.dart';
@@ -236,6 +237,7 @@ Widget _buildApp(
   DevicesController devices,
   MediaLibraryController media,
 ) {
+  final roomService = RoomService(client: api);
   return MultiProvider(
     providers: [
       ChangeNotifierProvider<SessionController>.value(
@@ -244,7 +246,12 @@ Widget _buildApp(
       ChangeNotifierProvider.value(value: devices),
       ChangeNotifierProvider.value(value: media),
       ChangeNotifierProvider.value(
-        value: RoomController(service: RoomService(client: api)),
+        value: RoomController(service: roomService),
+      ),
+      // La programacion de sala vive en el desplegable maestro (esta
+      // sesion de admin la monta aunque no se despliegue).
+      ChangeNotifierProvider.value(
+        value: ScheduleController(service: roomService),
       ),
     ],
     child: const MaterialApp(home: Scaffold(body: DevicesScreen())),

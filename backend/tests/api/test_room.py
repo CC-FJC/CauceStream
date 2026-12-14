@@ -125,7 +125,9 @@ async def test_power_requires_authentication(client):
 async def test_power_forbidden_for_mediator(client, mediator):
     token = await login(client, MEDIATOR_EMAIL, MEDIATOR_PASSWORD)
     response = await client.post(
-        "/api/room/power", json={"action": "on", "pin": MEDIATOR_PASSWORD}
+        "/api/room/power",
+        json={"action": "on", "pin": MEDIATOR_PASSWORD},
+        headers=bearer(token),
     )
     assert response.status_code == 403
 
@@ -135,7 +137,9 @@ async def test_wrong_pin_rejected_without_starting_a_job(
 ):
     token = await login(client, ADMIN_EMAIL, ADMIN_PASSWORD)
     response = await client.post(
-        "/api/room/power", json={"action": "on", "pin": "9999"}
+        "/api/room/power",
+        json={"action": "on", "pin": "9999"},
+        headers=bearer(token),
     )
     assert response.status_code == 400, response.text
     assert "PIN" in response.json()["detail"]
@@ -155,7 +159,9 @@ async def test_master_fan_out_reports_every_device(
         await register_device(client, token, f"UID-{i}", f"Pantalla {i}")
 
     accepted = await client.post(
-        "/api/room/power", json={"action": "on", "pin": ADMIN_PASSWORD}
+        "/api/room/power",
+        json={"action": "on", "pin": ADMIN_PASSWORD},
+        headers=bearer(token),
     )
     assert accepted.status_code == 202, accepted.text
     body = accepted.json()
@@ -192,7 +198,9 @@ async def test_partial_failure_is_reported_per_device(
     await register_device(client, token, "UID-2", "Pantalla 2")
 
     accepted = await client.post(
-        "/api/room/power", json={"action": "off", "pin": ADMIN_PASSWORD}
+        "/api/room/power",
+        json={"action": "off", "pin": ADMIN_PASSWORD},
+        headers=bearer(token),
     )
     assert accepted.status_code == 202
 
@@ -214,12 +222,16 @@ async def test_second_order_rejected_while_a_job_runs(
     await register_device(client, token, "UID-0", "Pantalla 0")
 
     first = await client.post(
-        "/api/room/power", json={"action": "on", "pin": ADMIN_PASSWORD}
+        "/api/room/power",
+        json={"action": "on", "pin": ADMIN_PASSWORD},
+        headers=bearer(token),
     )
     assert first.status_code == 202
 
     second = await client.post(
-        "/api/room/power", json={"action": "off", "pin": ADMIN_PASSWORD}
+        "/api/room/power",
+        json={"action": "off", "pin": ADMIN_PASSWORD},
+        headers=bearer(token),
     )
     assert second.status_code == 409
 
@@ -239,7 +251,9 @@ async def test_no_channel_devices_fail_gracefully(
     await register_device(client, token, "UID-0", "Pantalla 0")
 
     accepted = await client.post(
-        "/api/room/power", json={"action": "on", "pin": ADMIN_PASSWORD}
+        "/api/room/power",
+        json={"action": "on", "pin": ADMIN_PASSWORD},
+        headers=bearer(token),
     )
     assert accepted.status_code == 202
 
@@ -259,7 +273,9 @@ async def test_global_deadline_reports_pending_devices(
     await register_device(client, token, "UID-0", "Pantalla 0")
 
     accepted = await client.post(
-        "/api/room/power", json={"action": "on", "pin": ADMIN_PASSWORD}
+        "/api/room/power",
+        json={"action": "on", "pin": ADMIN_PASSWORD},
+        headers=bearer(token),
     )
     assert accepted.status_code == 202
 
@@ -271,8 +287,10 @@ async def test_global_deadline_reports_pending_devices(
 
 
 async def test_pin_format_is_validated(client, admin, master_service):
-    await login(client, ADMIN_EMAIL, ADMIN_PASSWORD)
+    token = await login(client, ADMIN_EMAIL, ADMIN_PASSWORD)
     response = await client.post(
-        "/api/room/power", json={"action": "on", "pin": "12ab"}
+        "/api/room/power",
+        json={"action": "on", "pin": "12ab"},
+        headers=bearer(token),
     )
     assert response.status_code == 422

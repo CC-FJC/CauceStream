@@ -120,6 +120,33 @@ class RoomMasterService:
         """
         if not await verify_password(pin, actor.password_hash):
             raise BadRequestError("Wrong PIN")
+        return await self._launch(action, devices)
+
+    async def start_system_power(
+        self, action: Action, devices: list[Device]
+    ) -> MasterPowerJob:
+        """Dispara el mismo abanico sin verificar PIN (scheduler).
+
+        La programacion se autorizo al configurarla (permiso
+        `schedules.manage` en la escritura); a la hora programada no
+        hay operador delante y el PIN no aplica: es el freno contra
+        pulsaciones accidentales del boton maestro manual, no un
+        permiso.
+        """
+        return await self._launch(action, devices)
+
+    async def await_completion(self) -> MasterPowerJob | None:
+        """Espera a que termine el job lanzado (camino del scheduler).
+
+        Siempre acotado: el job tiene deadline global propio
+        (`CAUCE_ROOM_MASTER_TIMEOUT_S`) y nunca queda colgado.
+        """
+        if self._runner is not None:
+            await self._runner
+        return self._job
+
+    async def _launch(self, action: Action, devices: list[Device]) -> MasterPowerJob:
+        """Crea el job (si ninguno corre) y dispara el abanico."""
         if self._job is not None and self._job.running:
             raise ConflictError("A master power job is already running")
 

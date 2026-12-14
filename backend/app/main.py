@@ -19,8 +19,13 @@ from app.core.database import AsyncSessionLocal, engine
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import setup_logging
 from app.core.seed import seed_initial_data
-from app.core.tasks import offline_devices_sweep_loop, samsung_status_poll_loop
+from app.core.tasks import (
+    offline_devices_sweep_loop,
+    room_schedule_loop,
+    samsung_status_poll_loop,
+)
 from app.services.device_service import DeviceService
+from app.utils.time import timezone_startup_error
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +47,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             "playback WS, media download) accept unauthenticated clients"
         )
 
+    # Startup: the room schedule needs the tz database to resolve
+    # CAUCE_TIMEZONE (Windows has none: the tzdata package is required).
+    tz_error = timezone_startup_error()
+    if tz_error:
+        logger.error("%s", tz_error)
+
     # Startup: autoconfig discovery is always off after a restart, even
     # if it was enabled before shutting down.
     try:
@@ -56,13 +67,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # (and thus their online appearance) comes from polling the TV's
     # own REST API.
     samsung_poll_task = asyncio.create_task(samsung_status_poll_loop())
+    # Startup: the room power schedule fires from this process (the
+    # first tick classifies anything already due as missed -> skipped).
+    schedule_task = asyncio.create_task(room_schedule_loop())
 
     yield
 
     # Shutdown: stop the background loops, then release connections.
     sweep_task.cancel()
     samsung_poll_task.cancel()
-    for task in (sweep_task, samsung_poll_task):
+    schedule_task.cancel()
+    for task in (sweep_task, samsung_poll_task, schedule_task):
         try:
             await task
         except asyncio.CancelledError:
