@@ -64,7 +64,7 @@ class CauceHeartbeatService with WidgetsBindingObserver {
             resolveIsInteractive ?? DeviceIdentity.resolveIsInteractive,
         _resolvePowerCaps = resolvePowerCaps;
 
-  /// URL base del servidor (p. ej. http://10.15.1.150:8000).
+  /// URL base del servidor (p. ej. http://10.15.1.150:8800).
   final String baseUrl;
 
   /// Nombre del dispositivo tal como lo expone el SO (sin normalizar).

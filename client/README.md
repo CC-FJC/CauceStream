@@ -38,7 +38,7 @@ LAN (asignación vigente por WebSocket + descarga del archivo vía
 
 3. Edita `.env` solo con el servidor Cauce (ya no hay claves de Drive):
    ```env
-   CAUCE_SERVER_URL=http://ip-del-servidor-cauce:8000
+   CAUCE_SERVER_URL=http://ip-del-servidor-cauce:8800
    CAUCE_DEVICE_SECRET=secreto-compartido-igual-al-del-servidor
    ```
 

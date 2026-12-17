@@ -19,6 +19,9 @@
 // Secretos: el .env real vive solo en el servidor
 (?d)**/.env
 
+// Log de produccion del backend (lo escribe el servidor en runtime)
+(?d)backend/logs
+
 // Volumen local de PostgreSQL
 (?d)**/postgres_data
 

@@ -1,8 +1,8 @@
 /// Par Nombre -> URL de un servidor Cauce.
 ///
 /// La app puede encontrar el MISMO backend de la sala por varias
-/// rutas: la IP de la red local (`http://10.15.1.150:8000`) o la IP
-/// de Tailscale (`http://100.x.y.z:8000`) para operar desde fuera de
+/// rutas: la IP de la red local (`http://10.15.1.150:8800`) o la IP
+/// de Tailscale (`http://100.x.y.z:8800`) para operar desde fuera de
 /// la red institucional. Cada par del directorio es una ruta, no
 /// otro servidor: conmutar entre pares no invalida la sesion.
 ///
@@ -50,8 +50,8 @@ class ServerEndpoint {
   /// vacia, con espacios internos, sin host o con esquema distinto de
   /// http/https.
   ///
-  /// Acepta tanto `10.15.1.150:8000` como
-  /// `http://10.15.1.150:8000/`: sin esquema se sobreentiende http
+  /// Acepta tanto `10.15.1.150:8800` como
+  /// `http://10.15.1.150:8800/`: sin esquema se sobreentiende http
   /// (la red de la sala no usa TLS) y la barra final se elimina.
   /// Las direcciones no contienen espacios: la regla evita que
   /// frases sueltas (que Uri acepta por flexibilidad) pasen por
@@ -85,7 +85,7 @@ class ServerEndpoint {
   static String? urlError(String raw) {
     if (raw.trim().isEmpty) return 'Ingresa la direccion de la ruta.';
     if (tryNormalizeUrl(raw) != null) return null;
-    return 'La direccion no es valida (p. ej. 10.15.1.150:8000).';
+    return 'La direccion no es valida (p. ej. 10.15.1.150:8800).';
   }
 
   /// Mensaje de error del nombre para la UI, o null cuando es valido.

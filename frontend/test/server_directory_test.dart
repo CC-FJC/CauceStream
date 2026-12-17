@@ -104,6 +104,63 @@ void main() {
     });
   });
 
+  group('load: migracion 8000 -> 8800', () {
+    test('reescribe el puerto 8000 de las rutas persistidas del 0.1.0',
+        () async {
+      // Directorio tal como lo persistia el 0.1.0: puerto viejo del
+      // servidor, hoy detras de un puente temporal en el servidor.
+      final storage = _MemStorage()
+        ..data['cauce_server_directory'] = jsonEncode([
+              {
+                'id': 'srv-viejo',
+                'name': 'Local sala',
+                'url': 'http://10.15.1.150:8000',
+              },
+              {
+                'id': 'srv-tail',
+                'name': 'Tailscale',
+                'url': 'http://100.126.206.87:8000',
+              },
+            ])
+        ..data['cauce_server_active_id'] = 'srv-viejo';
+
+      final directory = ServerDirectory(storage: storage);
+      await directory.load();
+
+      expect(directory.active!.url, 'http://10.15.1.150:8800');
+      expect(directory.endpoints.last.url, 'http://100.126.206.87:8800');
+      // El override de runtime queda aplicado con el puerto migrado.
+      expect(ApiConfig.activeServerUrl, 'http://10.15.1.150:8800');
+      // La migracion queda persistida para el proximo arranque.
+      final persisted =
+          jsonDecode(storage.data['cauce_server_directory']!) as List;
+      expect(persisted.first['url'], 'http://10.15.1.150:8800');
+    });
+
+    test('no toca rutas con otros puertos', () async {
+      final storage = _MemStorage()
+        ..data['cauce_server_directory'] = jsonEncode([
+              {
+                'id': 'srv-a',
+                'name': 'Local sala',
+                'url': 'http://10.15.1.150:8800',
+              },
+              {
+                'id': 'srv-b',
+                'name': 'Pruebas',
+                'url': 'http://10.0.0.9:9000',
+              },
+            ])
+        ..data['cauce_server_active_id'] = 'srv-a';
+
+      final directory = ServerDirectory(storage: storage);
+      await directory.load();
+
+      expect(directory.endpoints.first.url, 'http://10.15.1.150:8800');
+      expect(directory.endpoints.last.url, 'http://10.0.0.9:9000');
+    });
+  });
+
   group('add: alta de pares', () {
     test('normaliza esquema y barra final', () async {
       final (directory, _) = await _loaded();

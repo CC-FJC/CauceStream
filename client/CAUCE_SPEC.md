@@ -39,7 +39,7 @@ cuando no hay nada asignado, un screensaver clásico.
 Solo dos variables en `.env` (ya no hay claves de Google Drive):
 
 - `CAUCE_SERVER_URL` (opcional): URL base del servidor Cauce en la LAN
-  (p. ej. `http://10.15.1.150:8000`). Sin ella la app funciona igual, solo
+  (p. ej. `http://10.15.1.150:8800`). Sin ella la app funciona igual, solo
   en screensaver, sin heartbeat ni WS. El `device_uid` no si configura: es
   el nombre del dispositivo tal como lo expone el SO.
 - `CAUCE_DEVICE_SECRET` (opcional): secreto compartido con el servidor

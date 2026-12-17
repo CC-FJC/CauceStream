@@ -114,7 +114,13 @@ class ServerDirectory extends ChangeNotifier {
       final loaded = <ServerEndpoint>[];
       for (final item in decoded) {
         if (item is Map<String, dynamic>) {
-          loaded.add(ServerEndpoint.fromJson(item));
+          var endpoint = ServerEndpoint.fromJson(item);
+          final migrated = _migrateUrl(endpoint.url);
+          if (migrated != endpoint.url) {
+            endpoint = endpoint.copyWith(url: migrated);
+            debugPrint('[Cauce] ruta migrada al puerto 8800: $migrated');
+          }
+          loaded.add(endpoint);
         }
       }
       if (loaded.isEmpty) {
@@ -132,6 +138,20 @@ class ServerDirectory extends ChangeNotifier {
       debugPrint('[Cauce] directorio de servidores ilegible: $e');
       await _seed();
     }
+  }
+
+  /// Migracion 8000 -> 8800 del directorio persistido: el puerto
+  /// nativo del servidor es el 8800 y el 8000 solo vive en un puente
+  /// TCP temporal del servidor mientras se reinstala la flota (ver
+  /// `dist/README.md`). Las instalaciones que vienen del 0.1.0
+  /// guardaron rutas con el puerto viejo: al cargar se reescriben
+  /// para que ningun par siga apuntando al puente cuando este se
+  /// retire. Solo reescribe el puerto 8000; el resto de la URL
+  /// (host, esquema, ruta) queda tal cual la escribio el usuario.
+  static String _migrateUrl(String url) {
+    final uri = Uri.tryParse(url);
+    if (uri == null || !uri.hasPort || uri.port != 8000) return url;
+    return uri.replace(port: 8800).toString();
   }
 
   /// Siembra del primer arranque: 'Local sala' (activa) y, cuando la

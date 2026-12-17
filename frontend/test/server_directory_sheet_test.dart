@@ -213,7 +213,7 @@ void main() {
     await tester.pump();
 
     expect(
-      find.text('La direccion no es valida (p. ej. 10.15.1.150:8000).'),
+      find.text('La direccion no es valida (p. ej. 10.15.1.150:8800).'),
       findsOneWidget,
     );
     expect(directory.endpoints, hasLength(2));

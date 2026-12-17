@@ -11,12 +11,6 @@ void main() {
     'assets/logo_iso.png',
     'assets/decorations/tercios bajos -01.png',
     'assets/decorations/tercios bajos CAUCE-07.png',
-    'assets/Iconos_Dispositivos/icono 1.png',
-    'assets/Iconos_Dispositivos/icono 2.png',
-    'assets/Iconos_Dispositivos/icono 3.png',
-    'assets/Iconos_Dispositivos/icono 4.png',
-    'assets/Iconos_Dispositivos/icono 5.png',
-    'assets/Iconos_Dispositivos/icono 6.png',
     'assets/fonts/Space_Grotesk/static/SpaceGrotesk-Bold.ttf',
     'assets/fonts/Plus_Jakarta_Sans/static/PlusJakartaSans-Regular.ttf',
   ];

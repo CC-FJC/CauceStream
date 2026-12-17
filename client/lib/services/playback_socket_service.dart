@@ -138,7 +138,7 @@ class PlaybackSocketService {
     authorization?.addListener(_onAuthorizationChanged);
   }
 
-  /// URL base del servidor HTTP (p. ej. http://10.15.1.150:8000). El
+  /// URL base del servidor HTTP (p. ej. http://10.15.1.150:8800). El
   /// esquema se convierte a ws:// (o wss:// para https).
   final String baseUrl;
 

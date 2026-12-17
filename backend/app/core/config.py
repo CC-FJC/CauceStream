@@ -38,7 +38,7 @@ class Settings(BaseSettings):
         "distribucion y reproduccion de contenido, programaciones y "
         "comunicacion servidor-dispositivos."
     )
-    APP_VERSION: str = "0.1.0"
+    APP_VERSION: str = "1.0.0"
     APP_ENV: Literal["development", "testing", "production"] = "development"
     DEBUG: bool = True
 

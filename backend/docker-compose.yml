@@ -1,6 +1,7 @@
 services:
   db:
     image: postgres:16-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_USER: cauce
       POSTGRES_PASSWORD: cauce
@@ -19,6 +20,13 @@ services:
 
   backend:
     build: .
+    # Server-side .env (created from .env.example; NOT synced by
+    # Syncthing, excluded by .dockerignore from the image): carries the
+    # runtime settings (SECRET_KEY, CAUCE_DEVICE_SECRET, CORS_ORIGINS,
+    # bootstrap admin, BACKEND_PORT...). The explicit environment below
+    # overrides it for the Docker-specific values (db host, media dir).
+    env_file:
+      - .env
     environment:
       DATABASE_URL: postgresql+asyncpg://cauce:cauce@db:5432/cauce
       APP_ENV: development
@@ -26,11 +34,14 @@ services:
       # Media binaries (RF-008) live inside the container; the volume
       # keeps them across container recreation.
       CAUCE_MEDIA_DIR: /app/data/media
+    # Port visible to the LAN: BACKEND_PORT from .env (default 8800).
+    # The container always listens on 8000 internally.
     ports:
-      - "8000:8000"
+      - "${BACKEND_PORT:-8800}:8000"
     depends_on:
       db:
         condition: service_healthy
+    restart: unless-stopped
     volumes:
       - media_data:/app/data/media
     # Runs pending Alembic migrations (a no-op while there are none)

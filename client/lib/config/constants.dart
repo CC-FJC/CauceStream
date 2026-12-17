@@ -5,7 +5,7 @@ class AppConfig {
 
   static const String appName = 'CAUCE Stream';
 
-  /// URL base del servidor Cauce en la LAN (p. ej. http://10.15.1.150:8000).
+  /// URL base del servidor Cauce en la LAN (p. ej. http://10.15.1.150:8800).
   /// Opcional: si no está definida, la app funciona igual, solo que sin
   /// heartbeats ni canal de playback (pantalla siempre en screensaver).
   /// Todo el contenido llega desde este servidor; no se usa Google Drive.

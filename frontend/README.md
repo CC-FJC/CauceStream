@@ -118,14 +118,14 @@ En un telefono Android dentro de la LAN de la sala:
 
 ```bash
 flutter run --release \
-  --dart-define=CAUCE_SERVER_LOCAL_URL=http://10.15.1.150:8000
+  --dart-define=CAUCE_SERVER_LOCAL_URL=http://10.15.1.150:8800
 ```
 
-La URL por defecto ya apunta a `http://10.15.1.150:8000` (raiz del
+La URL por defecto ya apunta a `http://10.15.1.150:8800` (raiz del
 backend, **sin** `/api`; la app lo anade). Se sobrescribe con
 `--dart-define=CAUCE_SERVER_LOCAL_URL=...` si el servidor cambia de
 IP. Para operar por fuera de la sala se configura
-`--dart-define=CAUCE_SERVER_TAILSCALE_URL=http://100.x.y.z:8000`:
+`--dart-define=CAUCE_SERVER_TAILSCALE_URL=http://100.x.y.z:8800`:
 `ApiConfig.activeServerUrl` elige Tailscale si esta definida, local en
 caso contrario, y tanto el badge LAN como toda la API usan esa URL. El
 badge muestra la URL activa en un tooltip y el sondeo deja la direccion

@@ -27,3 +27,6 @@ postgres_data/
 
 # Binarios de medios subidos en runtime (los guarda el servidor local)
 data/media/
+
+# Log de produccion del lanzador scripts/start_backend.bat
+logs/

@@ -14,8 +14,8 @@
 /// arranque ('Local sala' + 'Tailscale').
 ///
 /// Sobrescribible en tiempo de compilacion con:
-///   flutter run --dart-define=CAUCE_SERVER_LOCAL_URL=http://10.15.1.150:8000
-///   flutter run --dart-define=CAUCE_SERVER_TAILSCALE_URL=http://100.x.y.z:8000
+///   flutter run --dart-define=CAUCE_SERVER_LOCAL_URL=http://10.15.1.150:8800
+///   flutter run --dart-define=CAUCE_SERVER_TAILSCALE_URL=http://100.x.y.z:8800
 library;
 
 import 'dart:core';
@@ -24,9 +24,11 @@ class ApiConfig {
   const ApiConfig._();
 
   /// URL del servidor local de la sala (raiz del backend, sin /api).
+  /// Puerto 8800: el de produccion nativa del servidor (ver
+  /// backend/docs/server_startup.md).
   static const String serverLocalUrl = String.fromEnvironment(
     'CAUCE_SERVER_LOCAL_URL',
-    defaultValue: 'http://10.15.1.150:8000',
+    defaultValue: 'http://10.15.1.150:8800',
   );
 
   /// URL del servidor por Tailscale de la sala: SEMILLA del par
@@ -34,10 +36,10 @@ class ApiConfig {
   /// frescas (mediadores, admins) nacen con ella ya configurada y
   /// editable desde el modal; si la IP cambia basta editar el par en
   /// cada dispositivo o recompilar con:
-  ///   flutter run --dart-define=CAUCE_SERVER_TAILSCALE_URL=http://100.x.y.z:8000
+  ///   flutter run --dart-define=CAUCE_SERVER_TAILSCALE_URL=http://100.x.y.z:8800
   static const String serverTailscaleUrl = String.fromEnvironment(
     'CAUCE_SERVER_TAILSCALE_URL',
-    defaultValue: 'http://100.126.206.87:8000',
+    defaultValue: 'http://100.126.206.87:8800',
   );
 
   // --- Conmutacion de servidor en runtime ---

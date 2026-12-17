@@ -446,7 +446,7 @@ class _ServerDirectorySheetState extends State<ServerDirectorySheet> {
             textInputAction: TextInputAction.done,
             onSubmitted: (_) => _confirmEdition(),
             decoration: InputDecoration(
-              hintText: 'ej. 100.126.206.87:8000',
+              hintText: 'ej. 100.126.206.87:8800',
               filled: true,
               fillColor: CauceColors.cream.withValues(alpha: 0.6),
             ),

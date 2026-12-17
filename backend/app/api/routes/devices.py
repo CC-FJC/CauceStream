@@ -463,7 +463,7 @@ async def device_playback_socket(websocket: WebSocket, device_uid: str) -> None:
     This channel never replaces the heartbeat: it does not determine
     liveness nor reports what the device plays.
 
-    Connection URL from the LAN: ws://<IP_SERVIDOR>:8000/api/devices/<device_uid>/ws
+    Connection URL from the LAN: ws://<IP_SERVIDOR>:8800/api/devices/<device_uid>/ws
     """
     # Device-key check first: same shared secret as the heartbeat, sent
     # in the X-Device-Key handshake header when CAUCE_DEVICE_SECRET is

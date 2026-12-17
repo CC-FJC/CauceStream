@@ -6,9 +6,9 @@ Backend REST del sistema **Cauce**, construido con FastAPI. Esta etapa contiene 
 
 - **PC**: ediciÃ³n de cÃ³digo en la carpeta sincronizada (Syncthing). No se ejecuta nada aquÃ­.
 - **Servidor**: recibe los cambios por sincronizaciÃ³n y ejecuta todo (instalaciÃ³n, tests, migraciones, Docker, servidor de aplicaciÃ³n), conectÃ¡ndose por SSH.
-- **PC (pruebas)**: acceso por red local a `http://<IP_SERVIDOR>:8000`.
+- **PC (pruebas)**: acceso por red local a `http://<IP_SERVIDOR>:8800`.
 
-> El `.stignore` excluye de la sincronizaci�n `.venv`, caches de Python, `postgres_data`, los builds de Flutter y el `.env` real. **Debe vivir en la ra�z de la carpeta compartida de Syncthing**: `D:\\CauceStream\\.stignore` (la carpeta compartida del proyecto es `D:\\CauceStream`, folder `cauce-stream`; `D:\\Maker-sync` no se usa para el proyecto). Se sincroniza entre dispositivos. Pr�ctica m�s robusta: crear el venv fuera de la carpeta sincronizada (p. ej. `D:\\venvs\cauce`).
+> El `.stignore` excluye de la sincronización `.venv`, caches de Python, `postgres_data`, los builds de Flutter y el `.env` real. **Debe vivir en la raíz de la carpeta compartida de Syncthing**: `D:\\CauceStream\\.stignore` (la carpeta compartida del proyecto es `D:\\CauceStream`, folder `cauce-stream`; `D:\\Maker-sync` no se usa para el proyecto). Se sincroniza entre dispositivos. Práctica más robusta: crear el venv fuera de la carpeta sincronizada (p. ej. `D:\\venvs\cauce`).
 
 ## Stack
 
@@ -55,6 +55,12 @@ SeparaciÃ³n de responsabilidades: `api` (HTTP) â†’ `services` (negocio) �
 
 Desde SSH, en `backend/`:
 
+> Docker carga el `.env` del backend (`env_file`): lleva `SECRET_KEY`,
+> `CAUCE_DEVICE_SECRET`, `CORS_ORIGINS`, el admin de arranque y
+> `BACKEND_PORT` (puerto publicado en la LAN, por defecto `8800`; el
+> contenedor siempre escucha `8000` internamente). Crearlo con
+> `cp .env.example .env` si no existe.
+
 ```bash
 docker compose up --build -d
 ```
@@ -62,7 +68,7 @@ docker compose up --build -d
 Levanta dos servicios:
 
 - `db`: PostgreSQL 16 (usuario/contraseÃ±a/base: `cauce`)
-- `backend`: Uvicorn en `0.0.0.0:8000`; ejecuta `alembic upgrade head` antes de arrancar (sin efecto hasta que existan migraciones)
+- `backend`: Uvicorn en `0.0.0.0:8000` dentro del contenedor, publicado en el host como `${BACKEND_PORT}` (default `8800`); ejecuta `alembic upgrade head` antes de arrancar (sin efecto hasta que existan migraciones)
 
 Ver logs o parar:
 
@@ -71,7 +77,7 @@ docker compose logs -f backend
 docker compose down            # (aÃ±adir -v para borrar tambiÃ©n el volumen de la BD)
 ```
 
-Desde la PC: `http://<IP_SERVIDOR>:8000/docs`.
+Desde la PC: `http://<IP_SERVIDOR>:8800/docs`.
 
 ## OpciÃ³n B: entorno virtual en el servidor (Windows)
 
@@ -109,10 +115,14 @@ Con la OpciÃ³n A la base de datos puede reutilizarse desde el host: si `db` co
 ### Ejecutar el backend
 
 ```bash
-uvicorn app.main:app --host 0.0.0.0 --reload
+uvicorn app.main:app --host 0.0.0.0 --port 8800 --reload
 ```
 
-`--host 0.0.0.0` es imprescindible para que sea alcanzable desde la PC. `--reload` solo para desarrollo.
+`--host 0.0.0.0` es imprescindible para que sea alcanzable desde la PC. `--reload` solo para desarrollo. El puerto de producción es **8800**, el mismo que publica `BACKEND_PORT` del `.env`; el 8000 queda libre para desarrollo local.
+
+### Modo producción (servidor): arranque automático
+
+El backend corre nativo en Windows (venv `D:\venvs\cauce` + uvicorn en el puerto 8800, un solo worker, sin `--reload`): los controladores de energía (`app/power/`) son subprocesos del host (`adb`, `ping`, WOL) que Docker no ofrece. Docker queda solo para PostgreSQL. La cadena completa que sobrevive a reinicios y cortes de luz (inicio de sesión automático, Docker Desktop, contenedor de BD con política de reinicio, tarea programada `CauceBackend` que ejecuta `scripts/start_backend.bat`) está documentada en `docs/server_startup.md`.
 
 Endpoints:
 
@@ -121,7 +131,7 @@ Endpoints:
 - `GET /docs` â†’ documentaciÃ³n interactiva (Swagger UI)
 - `GET /redoc` â†’ documentaciÃ³n (ReDoc)
 
-Si la PC no conecta: verificar el firewall del servidor (p. ej. permitir el puerto 8000 en el Firewall de Windows: `New-NetFirewallRule -DisplayName "Cauce 8000" -Direction Inbound -Protocol TCP -LocalPort 8000 -Action Allow`).
+Si la PC no conecta: verificar el firewall del servidor (p. ej. permitir el puerto 8800 en el Firewall de Windows: `New-NetFirewallRule -DisplayName "Cauce 8800" -Direction Inbound -Protocol TCP -LocalPort 8800 -Action Allow`).
 
 ### SoluciÃ³n de problemas (servidor Windows)
 
@@ -412,7 +422,7 @@ En el cliente (Flutter, `client/.env`): `CAUCE_DEVICE_SECRET=<mismo valor>`; el 
 
 ## MÃ³dulo: notificaciones de reproducciÃ³n por WebSocket
 
-Canal de control servidor â†’ dispositivo para entregar la asignaciÃ³n vigente. **No sustituye al heartbeat**: la conectividad (`online`/`offline`) y el medio reproducido (`current_media`) siguen determinÃ¡ndose exclusivamente por heartbeats. ConexiÃ³n (desde la LAN): `ws://<IP_SERVIDOR>:8000/api/devices/<device_uid>/ws` â€” sin credenciales de usuario (protocolo de dispositivos, igual que el heartbeat; la autenticaciÃ³n de dispositivos llegarÃ¡ con la fase de seguridad). Solo dispositivos registrados: si el uid no existe, el handshake se rechaza (`close 1008`, "Device not registered").
+Canal de control servidor â†’ dispositivo para entregar la asignaciÃ³n vigente. **No sustituye al heartbeat**: la conectividad (`online`/`offline`) y el medio reproducido (`current_media`) siguen determinÃ¡ndose exclusivamente por heartbeats. ConexiÃ³n (desde la LAN): `ws://<IP_SERVIDOR>:8800/api/devices/<device_uid>/ws` â€” sin credenciales de usuario (protocolo de dispositivos, igual que el heartbeat; la autenticaciÃ³n de dispositivos llegarÃ¡ con la fase de seguridad). Solo dispositivos registrados: si el uid no existe, el handshake se rechaza (`close 1008`, "Device not registered").
 
 ### Flujo
 
@@ -498,7 +508,7 @@ dispositivo: WS connect â”€â”€â–º playback.sync (asignaciÃ³n vig
 
 ```bash
 # con el backend corriendo (uvicorn, 1 worker):
-wscat -c ws://<IP_SERVIDOR>:8000/api/devices/SALA%201/ws
+wscat -c ws://<IP_SERVIDOR>:8800/api/devices/SALA%201/ws
 # 1) recibe playback.sync de inmediato
 # 2) en otra terminal, asignar un medio (token de admin):
 curl -X PUT $API/api/devices/SALA%201/assignment -H "Authorization: Bearer $TOKEN" \

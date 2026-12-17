@@ -24,7 +24,7 @@ class ApiClient {
 
   final http.Client _client;
 
-  /// URL base de la API (p. ej. `http://10.15.1.150:8000/api`).
+  /// URL base de la API (p. ej. `http://10.15.1.150:8800/api`).
   /// Mutable en runtime: al ser compartido por todos los services,
   /// redirigirlo cambia el destino de todas las peticiones
   /// siguientes (main() lo hace cuando el directorio de servidores
